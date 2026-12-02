@@ -20,6 +20,10 @@ import {
   Home,
   Download,
   Lock,
+  FlaskConical,
+  KeyRound,
+  ShieldCheck,
+  Copy,
 } from 'lucide-react';
 import { Language } from '../lib/i18n';
 import {
@@ -29,6 +33,23 @@ import {
   ThemeConfig,
   ThemePresetId,
 } from '../lib/theme';
+import { getProjectLegalLabels } from '../lib/projectMetadata';
+import { ScientificChapterId } from '../lib/scientificReference';
+import {
+  VerifiedLicenseInfo,
+  buildInviteUrl,
+  clearLocalClassroomKey,
+  clearLocalTestLicenseConfig,
+  configureLocalClassroomKey,
+  configureLocalTestClubCode,
+  configureLocalTestLicensePublicKey,
+  formatLicenseHolderLabel,
+  getActiveAccessKeyHash,
+  getActiveClubKeyHash,
+  getActiveLicensePublicKey,
+  isDesktopRuntime,
+  isLicensingOrGateConfigured,
+} from '../lib/accessControl';
 
 interface SettingsMenuProps {
   isOpen: boolean;
@@ -47,6 +68,10 @@ interface SettingsMenuProps {
   onOpenLibrary: () => void;
   onOpenAgenteJesus: () => void;
   onOpenGuideBook: () => void;
+  onOpenScientificReference: (chapterId?: ScientificChapterId) => void;
+  verifiedLicense?: VerifiedLicenseInfo | null;
+  onRefreshAccessState?: () => void;
+  onLockAccessSession?: () => void;
   onReturnToStart: () => void;
   showInstallBtn?: boolean;
   onInstallApp?: () => void;
@@ -85,6 +110,10 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onOpenLibrary,
   onOpenAgenteJesus,
   onOpenGuideBook,
+  onOpenScientificReference,
+  verifiedLicense,
+  onRefreshAccessState,
+  onLockAccessSession,
   onReturnToStart,
   showInstallBtn,
   onInstallApp,
@@ -97,6 +126,23 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const [openCursor, setOpenCursor] = useState(false);
   const [openTools, setOpenTools] = useState(false);
   const [showCreditsDetail, setShowCreditsDetail] = useState(false);
+  const [showLegalDetail, setShowLegalDetail] = useState(false);
+  const [showAccessControl, setShowAccessControl] = useState(false);
+  const [classroomKeyInput, setClassroomKeyInput] = useState('');
+  const [testPubKeyInput, setTestPubKeyInput] = useState('');
+  const [testClubInput, setTestClubInput] = useState('');
+  const [lastConfiguredKey, setLastConfiguredKey] = useState('');
+  const [accessFeedback, setAccessFeedback] = useState<string | null>(null);
+  const [accessSource, setAccessSource] = useState<'none' | 'env' | 'local'>(() => getActiveAccessKeyHash().source);
+  const [activeKeyHash, setActiveKeyHash] = useState<string | null>(() => getActiveAccessKeyHash().hash);
+  const [licensePubSource, setLicensePubSource] = useState<'none' | 'env' | 'local'>(() => getActiveLicensePublicKey().source);
+  const [clubHashSource, setClubHashSource] = useState<'none' | 'env' | 'local' | 'default'>(() => getActiveClubKeyHash().source);
+
+  const legal = getProjectLegalLabels(lang);
+  const isEs = lang === 'es';
+  const isFr = lang === 'fr';
+  const isIt = lang === 'it';
+  const pick = <T,>(es: T, en: T, fr: T, it: T): T => (isEs ? es : isFr ? fr : isIt ? it : en);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -258,6 +304,23 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                 <span className="truncate">{t.splash_return_btn}</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenScientificReference('numerical_core');
+              }}
+              className="w-full h-9 px-3 rounded-md border border-primary/35 bg-primary/10 hover:bg-primary/15 text-xs font-semibold text-primary flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {pick('Metodología Matemática y Citas', 'Math Methodology & Citations', 'Méthodologie & Citations', 'Metodologia e Citazioni')}
+                </span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
 
             {showInstallBtn && onInstallApp && (
               <button
@@ -653,6 +716,275 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                         <p className="font-medium text-foreground mt-0.5">Jesús Sáez Barragán</p>
                         <p className="font-medium text-foreground">Pablo Sánchez Mora</p>
                       </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Responsible Use & License */}
+                <div className="border border-border rounded-md overflow-hidden bg-background/60">
+                  <button
+                    type="button"
+                    onClick={() => setShowLegalDetail((v) => !v)}
+                    className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted text-xs font-medium text-foreground transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ShieldCheck className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <span className="truncate">{legal.responsibleUseTitle}</span>
+                    </span>
+                    {showLegalDetail ? (
+                      <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    )}
+                  </button>
+                  {showLegalDetail && (
+                    <div className="px-3 py-2.5 border-t border-border bg-card space-y-2 text-[11px] leading-relaxed text-muted-foreground">
+                      <p>{legal.responsibleUseBody}</p>
+                      <div className="border-t border-border/70 pt-2">
+                        <p className="text-[10px] font-mono uppercase tracking-wider text-foreground font-semibold mb-1">
+                          {legal.licenseTitle}
+                        </p>
+                        <p>{legal.licenseBody}</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Offline Nominal License & Access Key */}
+                <div className="border border-border rounded-md overflow-hidden bg-background/60">
+                  <button
+                    type="button"
+                    onClick={() => setShowAccessControl((v) => !v)}
+                    className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted text-xs font-medium text-foreground transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <KeyRound className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <span className="truncate">
+                        {pick('Licencia Nominal y Acceso', 'Nominal License & Access', 'Licence Nominale & Accès', 'Licenza Nominale e Accesso')}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[10px] font-mono text-muted-foreground">
+                        {verifiedLicense
+                          ? pick('Activa', 'Licensed', 'Active', 'Attiva')
+                          : isLicensingOrGateConfigured()
+                            ? pick('Bloqueada', 'Locked', 'Verrouillée', 'Bloccata')
+                            : pick('Libre', 'Open', 'Libre', 'Aperto')}
+                      </span>
+                      {showAccessControl ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
+                      )}
+                    </span>
+                  </button>
+                  {showAccessControl && (
+                    <div className="px-3 py-2.5 border-t border-border bg-card space-y-2.5 text-[11px]">
+                      {verifiedLicense && (
+                        <div className="rounded border border-primary/30 bg-primary/5 p-2.5 space-y-1">
+                          <p className="text-[10px] font-mono uppercase tracking-wider text-primary font-semibold">
+                            {pick('Licencia verificada (100 % offline)', 'Verified license (100% offline)', 'Licence vérifiée (100 % hors ligne)', 'Licenza verificata (100% offline)')}
+                          </p>
+                          <p className="text-xs font-semibold text-foreground">
+                            {formatLicenseHolderLabel(verifiedLicense, lang)}
+                          </p>
+                          <p className="text-[10px] font-mono text-muted-foreground">
+                            {verifiedLicense.id} · {verifiedLicense.issuedAt} · {pick('Ilimitada', 'Unlimited', 'Illimitée', 'Illimitata')}
+                          </p>
+                        </div>
+                      )}
+
+                      <p className="text-muted-foreground leading-relaxed">
+                        {licensePubSource === 'env' || clubHashSource === 'env' || (isDesktopRuntime() && clubHashSource === 'default')
+                          ? pick(
+                              'Verificación offline activa en esta compilación de escritorio (clave de miembros COHETEROS y/o licencias nominales).',
+                              'Offline verification enabled in this desktop build (COHETEROS club key and/or nominal licenses).',
+                              'Vérification hors ligne active sur cette version.',
+                              'Verifica offline attiva su questa build.'
+                            )
+                          : accessSource === 'env'
+                            ? pick(
+                                'Bloqueo configurado por entorno de despliegue (VITE_HERMES_ACCESS_KEY_HASH).',
+                                'Access key enforced by deployment environment (VITE_HERMES_ACCESS_KEY_HASH).',
+                                'Clé gérée par variable de déploiement.',
+                                'Chiave gestita da variabile di deploy.'
+                              )
+                            : pick(
+                                'Modo web abierto. La versión de escritorio (.exe) solicita automáticamente la licencia COHETEROS tras pulsar START.',
+                                'Open web mode. The desktop (.exe) edition automatically verifies the COHETEROS license after START.',
+                                'Mode web ouvert : la version bureau vérifie la licence COHETEROS après START.',
+                                'Modalità web aperta: la versione desktop verifica la licenza COHETEROS dopo START.'
+                              )}
+                      </p>
+
+                      {!isDesktopRuntime() && licensePubSource !== 'env' && (
+                        <div className="space-y-1.5 pt-1 border-t border-border/60">
+                          <p className="text-[10px] font-mono text-muted-foreground">
+                            {pick('Probar clave pública Ed25519 (solo verificación):', 'Test Ed25519 public key (verify only):', 'Tester clé publique Ed25519 :', 'Prova chiave pubblica Ed25519:')}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={testPubKeyInput}
+                              onChange={(e) => setTestPubKeyInput(e.target.value)}
+                              placeholder="MCowBQYDK2VwAyEA..."
+                              className="flex-1 h-7 px-2 rounded border border-border bg-background text-[11px] font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                            />
+                            <button
+                              type="button"
+                              disabled={testPubKeyInput.trim().length < 40}
+                              onClick={async () => {
+                                try {
+                                  await configureLocalTestLicensePublicKey(testPubKeyInput);
+                                  setLicensePubSource('local');
+                                  setTestPubKeyInput('');
+                                  setAccessFeedback(pick('Clave pública de prueba activada. Pulsa "Bloquear / Cambiar clave" para probar.', 'Test public key saved. Click Lock to test a token.', 'Clé publique activée.', 'Chiave pubblica salvata.'));
+                                  onRefreshAccessState?.();
+                                } catch {
+                                  setAccessFeedback(pick('Clave pública Ed25519 inválida.', 'Invalid Ed25519 public key.', 'Clé publique invalide.', 'Chiave pubblica non valida.'));
+                                }
+                              }}
+                              className="h-7 px-2.5 rounded bg-primary text-primary-foreground font-semibold text-[11px] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                            >
+                              {pick('Fijar', 'Set', 'Définir', 'Imposta')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {!isDesktopRuntime() && clubHashSource !== 'env' && (
+                        <div className="space-y-1.5 pt-1 border-t border-border/60">
+                          <p className="text-[10px] font-mono text-muted-foreground">
+                            {pick('Probar clave de miembros COHETEROS (se guarda solo el hash SHA-256):', 'Test COHETEROS club code (stores salted SHA-256 hash only):', 'Tester code membres COHETEROS :', 'Prova codice membri COHETEROS:')}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="password"
+                              value={testClubInput}
+                              onChange={(e) => setTestClubInput(e.target.value)}
+                              placeholder={pick('Código de miembros...', 'Member code...', 'Code membres...', 'Codice membri...')}
+                              className="flex-1 h-7 px-2 rounded border border-border bg-background text-[11px] font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                            />
+                            <button
+                              type="button"
+                              disabled={testClubInput.trim().length < 4}
+                              onClick={async () => {
+                                try {
+                                  await configureLocalTestClubCode(testClubInput);
+                                  setClubHashSource('local');
+                                  setTestClubInput('');
+                                  setAccessFeedback(pick('Hash de club activado en pruebas. Pulsa "Bloquear / Cambiar clave" para probarlo.', 'Club hash enabled for testing. Click Lock to test.', 'Hash club activé.', 'Hash club attivato.'));
+                                  onRefreshAccessState?.();
+                                } catch {
+                                  setAccessFeedback(pick('Mínimo 4 caracteres.', 'Minimum 4 characters.', 'Minimum 4 caractères.', 'Minimo 4 caratteri.'));
+                                }
+                              }}
+                              className="h-7 px-2.5 rounded border border-border bg-muted hover:bg-accent text-foreground font-semibold text-[11px] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                            >
+                              {pick('Fijar', 'Set', 'Définir', 'Imposta')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {!isDesktopRuntime() && accessSource !== 'env' && licensePubSource === 'none' && clubHashSource === 'none' && (
+                        <div className="flex items-center gap-1.5 pt-1 border-t border-border/60">
+                          <input
+                            type="password"
+                            value={classroomKeyInput}
+                            onChange={(e) => setClassroomKeyInput(e.target.value)}
+                            placeholder={pick('Llave de aula (mín. 4 car.)', 'Classroom key (min 4 chars)', 'Clé cours (4+ car.)', 'Chiave aula (min 4 car.)')}
+                            className="flex-1 h-7 px-2 rounded border border-border bg-background text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                          />
+                          <button
+                            type="button"
+                            disabled={classroomKeyInput.trim().length < 4}
+                            onClick={async () => {
+                              try {
+                                const raw = classroomKeyInput.trim();
+                                const h = await configureLocalClassroomKey(raw);
+                                setActiveKeyHash(h);
+                                setAccessSource('local');
+                                setLastConfiguredKey(raw);
+                                setClassroomKeyInput('');
+                                setAccessFeedback(pick('Llave guardada.', 'Key saved.', 'Clé enregistrée.', 'Chiave salvata.'));
+                              } catch {
+                                setAccessFeedback(pick('Mínimo 4 caracteres.', 'Minimum 4 characters.', 'Minimum 4 caractères.', 'Minimo 4 caratteri.'));
+                              }
+                            }}
+                            className="h-7 px-2.5 rounded border border-border bg-muted hover:bg-accent text-foreground font-semibold text-[11px] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          >
+                            {pick('Activar', 'Enable', 'Activer', 'Attiva')}
+                          </button>
+                        </div>
+                      )}
+
+                      {(activeKeyHash || licensePubSource !== 'none' || clubHashSource === 'local' || clubHashSource === 'env' || isDesktopRuntime()) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {lastConfiguredKey && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await navigator.clipboard?.writeText(buildInviteUrl(lastConfiguredKey));
+                                setAccessFeedback(pick('Enlace de invitación copiado.', 'Invite link copied.', 'Lien copié.', 'Link copiato.'));
+                              }}
+                              className="h-7 px-2 rounded border border-border bg-background hover:bg-muted text-[10px] font-mono inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3 text-primary" />
+                              <span>{pick('Copiar enlace ?key', 'Copy ?key link', 'Copier lien ?key', 'Copia link ?key')}</span>
+                            </button>
+                          )}
+                          {activeKeyHash && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await navigator.clipboard?.writeText(`VITE_HERMES_ACCESS_KEY_HASH=${activeKeyHash}`);
+                                setAccessFeedback(pick('Hash .env copiado.', '.env hash copied.', 'Hash .env copié.', 'Hash .env copiato.'));
+                              }}
+                              className="h-7 px-2 rounded border border-border bg-background hover:bg-muted text-[10px] font-mono inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3 text-muted-foreground" />
+                              <span>{pick('Copiar hash .env', 'Copy .env hash', 'Copier hash .env', 'Copia hash .env')}</span>
+                            </button>
+                          )}
+                          {onLockAccessSession && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onLockAccessSession();
+                              }}
+                              className="h-7 px-2 rounded border border-border bg-background hover:bg-muted text-[10px] font-mono inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Lock className="w-3 h-3 text-amber-500" />
+                              <span>{pick('Bloquear / Cambiar clave', 'Lock / Change key', 'Verrouiller', 'Blocca / Cambia')}</span>
+                            </button>
+                          )}
+                          {(accessSource === 'local' || licensePubSource === 'local' || clubHashSource === 'local') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                clearLocalClassroomKey();
+                                clearLocalTestLicenseConfig();
+                                setAccessSource('none');
+                                setLicensePubSource('none');
+                                setClubHashSource('none');
+                                setActiveKeyHash(null);
+                                setLastConfiguredKey('');
+                                setAccessFeedback(pick('Bloqueo local eliminado.', 'Local lock removed.', 'Verrou local supprimé.', 'Blocco locale rimosso.'));
+                                onRefreshAccessState?.();
+                              }}
+                              className="h-7 px-2 rounded border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[10px] font-mono cursor-pointer"
+                            >
+                              {pick('Desactivar prueba', 'Disable test', 'Désactiver', 'Disattiva')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {accessFeedback && (
+                        <p className="text-[10px] font-mono text-primary">{accessFeedback}</p>
+                      )}
                     </div>
                   )}
                 </div>

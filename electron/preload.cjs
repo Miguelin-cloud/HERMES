@@ -13,4 +13,18 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       };
     }
   },
+  readActivation: () => {
+    try {
+      return ipcRenderer.sendSync('hermes:read-activation-sync');
+    } catch {
+      return null;
+    }
+  },
+  writeActivation: (payload) => {
+    try {
+      return Boolean(ipcRenderer.sendSync('hermes:write-activation-sync', payload));
+    } catch {
+      return false;
+    }
+  },
 });

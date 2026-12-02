@@ -22,6 +22,7 @@ import {
 import { getGrainShapeLabel } from './grains/labels';
 import { Language, translations } from './i18n';
 import { resolvePropellantThermochemistry } from './thermochemistry';
+import { HERMES_ORGANIZATION, HERMES_SHORT_NAME, HERMES_VERSION, getProjectLegalLabels } from './projectMetadata';
 
 export interface PdfReportOptions {
   reportTitle?: string;
@@ -53,6 +54,7 @@ interface PdfLabels {
   pageWord: string;
   ofWord: string;
   footerDept: string;
+  disclaimerLine?: string;
   execSummaryTitle: string;
   inputsSectionTitle: string;
   chamberInputsTitle: string;
@@ -189,6 +191,7 @@ function getPdfLabels(lang: Language): PdfLabels {
       pageWord: 'Página',
       ofWord: 'de',
       footerDept: 'Departamento de Propulsión COHETEROS',
+      disclaimerLine: getProjectLegalLabels('es').pdfDisclaimerLine,
       execSummaryTitle: '1. RESUMEN EJECUTIVO Y RESULTADOS PRINCIPALES',
       inputsSectionTitle: '2. PARÁMETROS DE ENTRADA DE DISEÑO',
       chamberInputsTitle: 'Cámara de Combustión y Protección Térmica',
@@ -318,6 +321,7 @@ function getPdfLabels(lang: Language): PdfLabels {
       pageWord: 'Page',
       ofWord: 'sur',
       footerDept: 'Département Propulsion COHETEROS',
+      disclaimerLine: getProjectLegalLabels('fr').pdfDisclaimerLine,
       execSummaryTitle: '1. SYNTHÈSE EXÉCUTIVE ET PERFORMANCES PRINCIPALES',
       inputsSectionTitle: "2. PARAMÈTRES D'ENTRÉE DE CONCEPTION",
       chamberInputsTitle: 'Chambre de Combustion & Protection Thermique',
@@ -447,6 +451,7 @@ function getPdfLabels(lang: Language): PdfLabels {
       pageWord: 'Pagina',
       ofWord: 'di',
       footerDept: 'Dipartimento Propulsione COHETEROS',
+      disclaimerLine: getProjectLegalLabels('it').pdfDisclaimerLine,
       execSummaryTitle: '1. SINTESI ESECUTIVA E RISULTATI PRINCIPALI',
       inputsSectionTitle: '2. PARAMETRI DI INGRESSO DI PROGETTO',
       chamberInputsTitle: 'Camera di Combustione e Protezione Termica',
@@ -692,6 +697,7 @@ function getPdfLabels(lang: Language): PdfLabels {
     mcBallisticDesc: 'No parachute (stops at apogee)',
     mcMainDescPrefix: 'Main',
     mcDrogueDescPrefix: 'Drogue',
+    disclaimerLine: getProjectLegalLabels('en').pdfDisclaimerLine,
   };
 }
 
@@ -1942,6 +1948,7 @@ export interface PdfChromeLabels {
   pageWord: string;
   ofWord: string;
   footerDept: string;
+  disclaimerLine?: string;
 }
 
 export function decorateAllPagesWithChromeAndWatermark(
@@ -2016,20 +2023,26 @@ export function decorateAllPagesWithChromeAndWatermark(
       { align: 'right' }
     );
 
-    // Formal Footer: COHETEROS Propulsion Department
+    // Formal Footer: COHETEROS Propulsion Department + discrete engineering disclaimer
     doc.setDrawColor(148, 163, 184);
     doc.setLineWidth(0.3);
-    doc.line(14, 284.5, 196, 284.5);
+    doc.line(14, 283.2, 196, 283.2);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
+    doc.setFontSize(7.4);
     doc.setTextColor(51, 65, 85);
-    doc.text(sanitizePdfText(labels.footerDept), 14, 289.2);
+    doc.text(sanitizePdfText(labels.footerDept), 14, 287.6);
     doc.setFont('courier', 'normal');
-    doc.setFontSize(7.2);
+    doc.setFontSize(7.1);
     doc.setTextColor(100, 116, 139);
-    doc.text(sanitizePdfText(`${exportedStr}  ·  ${labels.pageWord} ${p}/${totalPages}`), 196, 289.2, {
+    doc.text(sanitizePdfText(`${exportedStr}  ·  ${labels.pageWord} ${p}/${totalPages}`), 196, 287.6, {
       align: 'right',
     });
+    if (labels.disclaimerLine) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(6.1);
+      doc.setTextColor(100, 116, 139);
+      doc.text(sanitizePdfText(labels.disclaimerLine), 14, 291.8);
+    }
   }
 }
 
@@ -2042,6 +2055,7 @@ export function buildPdfReportDocument(
   const { results, motor, nozzle, grains, customPropellants, motorStruct } = opts;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const legal = getProjectLegalLabels(lang);
   const now = new Date();
   const pad2 = (n: number) => String(n).padStart(2, '0');
   const exportedStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
@@ -2049,6 +2063,12 @@ export function buildPdfReportDocument(
   const reportTitle =
     opts.reportTitle?.trim() ||
     `${labels.defaultTitlePrefix} ${motor.Dc}mm x ${motor.Lc}mm · ${labels.classWord} ${results.summary.motorClass}`;
+  doc.setProperties({
+    title: sanitizePdfText(reportTitle),
+    subject: sanitizePdfText(labels.reportHeader),
+    author: sanitizePdfText(legal.internalAuthorMeta),
+    creator: `${HERMES_SHORT_NAME} v${HERMES_VERSION} — ${HERMES_ORGANIZATION}`,
+  });
 
   const fNakkaMax = results.F_N.length > 0 ? Math.max(...results.F_N) : 0;
   const initMassKg = (results.summary.initial_mass_g ?? (results.mgra_total[0] || 0) * 1000) / 1000;

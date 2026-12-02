@@ -28,6 +28,19 @@ import { MissionControl, loadSavedMissionControlParams } from './components/Miss
 import { DetailedAnalysisView } from './components/DetailedAnalysisView';
 import { SmartSearchEngine } from './components/SmartSearchEngine';
 import { SplashScreen, WorkspaceMode } from './components/SplashScreen';
+import { AccessKeyGate } from './components/AccessKeyGate';
+import { ScientificReferenceModal } from './components/ScientificReferenceModal';
+import { ScientificChapterId } from './lib/scientificReference';
+import {
+  VerifiedLicenseInfo,
+  extractInviteKeyFromUrl,
+  formatLicenseHolderLabel,
+  isAccessGateUnlocked,
+  isLicensingOrGateConfigured,
+  lockCurrentDeviceSession,
+  resolveBootAccessState,
+  verifyAndUnlockAccessKey,
+} from './lib/accessControl';
 import { VersionHistoryBook } from './components/VersionHistoryBook';
 import { GuideBookModal } from './components/GuideBookModal';
 import { InteractiveTourOverlay, TourSequence } from './components/InteractiveTourOverlay';
@@ -64,15 +77,33 @@ import { createStudySeriesFromLibraryEntry } from './lib/studyEngine';
 import { loadActiveStudyState, saveActiveStudyState } from './lib/studyStorage';
 
 import { StudyPanel } from './components/StudyPanel';
+import { PropellantCharacterizationPanel } from './components/RoadmapPreviewTabs';
 
-const PlaybackWrapper = lazy(() =>
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  loader: () => Promise<{ default: T }>,
+  retries = 2
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await loader();
+      } catch (err) {
+        lastError = err;
+        if (attempt < retries) {
+          await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
+  });
+}
+
+const PlaybackWrapper = lazyWithRetry(() =>
   import('./components/PlaybackWrapper').then((m) => ({ default: m.PlaybackWrapper }))
 );
-const FlightViewer = lazy(() =>
+const FlightViewer = lazyWithRetry(() =>
   import('./components/FlightViewer').then((m) => ({ default: m.FlightViewer }))
-);
-const PropellantCharacterizationPanel = lazy(() =>
-  import('./components/RoadmapPreviewTabs').then((m) => ({ default: m.PropellantCharacterizationPanel }))
 );
 
 export default function App() {
@@ -186,6 +217,41 @@ export default function App() {
   const [activeTourSequence, setActiveTourSequence] = useState<TourSequence | null>(null);
   const [tourStepIndex, setTourStepIndex] = useState(0);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
+  const [isAccessUnlocked, setIsAccessUnlocked] = useState<boolean>(() => isAccessGateUnlocked());
+  const [accessBootChecked, setAccessBootChecked] = useState<boolean>(() => !isLicensingOrGateConfigured());
+  const [verifiedLicense, setVerifiedLicense] = useState<VerifiedLicenseInfo | null>(null);
+  const [showScientificRef, setShowScientificRef] = useState(false);
+  const [scientificRefChapter, setScientificRefChapter] = useState<ScientificChapterId>('numerical_core');
+
+  const openScientificReference = useCallback((chapterId: ScientificChapterId = 'numerical_core') => {
+    setScientificRefChapter(chapterId);
+    setShowScientificRef(true);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const initAccess = async () => {
+      const inviteKey = extractInviteKeyFromUrl();
+      if (inviteKey) {
+        const res = await verifyAndUnlockAccessKey(inviteKey);
+        if (active && res.ok) {
+          setVerifiedLicense(res.license);
+          setIsAccessUnlocked(true);
+          setAccessBootChecked(true);
+          return;
+        }
+      }
+      const boot = await resolveBootAccessState();
+      if (!active) return;
+      setVerifiedLicense(boot.license);
+      setIsAccessUnlocked(boot.unlocked);
+      setAccessBootChecked(true);
+    };
+    initAccess();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [showPropellantModal, setShowPropellantModal] = useState<boolean>(false);
   const [targetGrainForModal, setTargetGrainForModal] = useState<string | null>(null);
@@ -748,7 +814,22 @@ export default function App() {
 
   return (
     <div className={`min-h-screen bg-background text-foreground flex flex-col font-sans overflow-x-hidden ${cursorClass}`}>
-      {showSplash && <SplashScreen lang={lang} onComplete={handleSplashComplete} />}
+      {showSplash && (
+        <SplashScreen
+          lang={lang}
+          onComplete={handleSplashComplete}
+        />
+      )}
+      {!showSplash && accessBootChecked && !isAccessUnlocked && (
+        <AccessKeyGate
+          lang={lang}
+          onUnlocked={(license) => {
+            setVerifiedLicense(license);
+            setIsAccessUnlocked(true);
+          }}
+          onBackToSplash={() => setShowSplash(true)}
+        />
+      )}
 
       <header className="bg-card border-b border-border text-card-foreground py-2.5 px-4 md:px-6 flex justify-between items-center gap-4 shrink-0 relative z-20 transition-colors">
         <div className="flex items-center gap-3 min-w-0">
@@ -991,6 +1072,7 @@ export default function App() {
               thermoCoverage={thermoCoverage}
               coupledPadPatmMPa={coupledPadPatmMPa}
               onOpenMissionControl={() => setActiveTab('mission_control')}
+              onOpenScientificReference={openScientificReference}
             />
           </TabsContent>
 
@@ -1107,9 +1189,7 @@ export default function App() {
               <ModuleNotInstalledNotice moduleId="postprocess" lang={lang} theme={theme} />
             ) : (
               <ErrorBoundary>
-                <Suspense fallback={<div className="p-6 text-xs font-mono text-muted-foreground">{t.mc_processing}</div>}>
-                  <PropellantCharacterizationPanel lang={lang} theme={theme} />
-                </Suspense>
+                <PropellantCharacterizationPanel lang={lang} theme={theme} />
               </ErrorBoundary>
             )}
           </TabsContent>
@@ -1136,8 +1216,39 @@ export default function App() {
 
       <footer className="py-2 border-t border-border bg-card/70 text-muted-foreground mt-auto shrink-0 relative z-10 transition-colors">
         <div className="max-w-[1600px] mx-auto w-full px-6 flex flex-wrap justify-between items-center gap-2 text-[11px] font-mono">
-          <span className="font-semibold tracking-wider text-foreground/85">{t.dept_prop}</span>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="font-semibold tracking-wider text-foreground/85">{t.dept_prop}</span>
+            {verifiedLicense && (
+              <span className="text-[10.5px] text-muted-foreground/90 truncate">
+                ·{' '}
+                {lang === 'es'
+                  ? 'Licencia emitida a:'
+                  : lang === 'fr'
+                    ? 'Licence délivrée à :'
+                    : lang === 'it'
+                      ? 'Licenza rilasciata a:'
+                      : 'Licensed to:'}{' '}
+                <span className="text-foreground/85 font-medium">
+                  {formatLicenseHolderLabel(verifiedLicense, lang)}
+                </span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              type="button"
+              onClick={() => openScientificReference('numerical_core')}
+              className="hover:text-primary transition-colors cursor-pointer font-semibold"
+            >
+              {lang === 'es'
+                ? 'Metodología y Citas'
+                : lang === 'fr'
+                  ? 'Méthodologie & Citations'
+                  : lang === 'it'
+                    ? 'Metodologia e Citazioni'
+                    : 'Math & Citations'}
+            </button>
+            <span className="opacity-40">·</span>
             <button
               type="button"
               onClick={() => setShowFeedbackModal(true)}
@@ -1236,6 +1347,7 @@ export default function App() {
           onApplyPresetMotor={handleApplyPresetMotor}
           lang={guideLang}
           onChangeGuideLang={setGuideLang}
+          onOpenScientificReference={openScientificReference}
           hasResults={Boolean(results)}
           theme={theme}
         />
@@ -1337,11 +1449,34 @@ export default function App() {
             trackTabVisit('agente_jesus');
           }}
           onOpenGuideBook={() => setShowGuideBook(true)}
+          onOpenScientificReference={openScientificReference}
+          verifiedLicense={verifiedLicense}
+          onRefreshAccessState={async () => {
+            const boot = await resolveBootAccessState();
+            setVerifiedLicense(boot.license);
+            setIsAccessUnlocked(boot.unlocked);
+          }}
+          onLockAccessSession={() => {
+            lockCurrentDeviceSession();
+            setVerifiedLicense(null);
+            setIsAccessUnlocked(false);
+            setShowSplash(false);
+          }}
           onReturnToStart={() => setShowSplash(true)}
           showInstallBtn={showInstallBtn}
           onInstallApp={handleInstallClick}
           isAgenteInstalled={installedModules.agente_jesus}
           t={t}
+        />
+
+        <ScientificReferenceModal
+          isOpen={showScientificRef}
+          onClose={() => setShowScientificRef(false)}
+          lang={lang}
+          initialChapterId={scientificRefChapter}
+          simulationMode={simulationMode}
+          temperatureMode={temperatureMode}
+          thermoCoverage={thermoCoverage}
         />
 
         <AgenteJesusDrawer

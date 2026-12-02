@@ -17,6 +17,12 @@ import {
   normalizeMcFlightParams,
   parseAeroDataRaw,
 } from './missionControlStorage';
+import {
+  HERMES_AUTHOR_NAME,
+  HERMES_ORGANIZATION,
+  HERMES_RELEASE_YEAR,
+  HERMES_VERSION,
+} from './projectMetadata';
 
 export type HermesProjectScope = 'inputs' | 'mission_control' | 'both';
 
@@ -56,6 +62,11 @@ export interface HermesProjectFileV1 {
   };
   missionControl?: MissionControlSnapshot;
   preview?: HermesProjectPreview;
+  attribution?: {
+    organization: string;
+    author: string;
+    license: string;
+  };
 }
 
 export interface BuildHermesPackageParams {
@@ -214,10 +225,15 @@ export function buildHermesProjectFile(params: BuildHermesPackageParams): Hermes
   return {
     format: 'hermes-project',
     schemaVersion: 1,
-    appVersion: '2.1.0',
+    appVersion: HERMES_VERSION,
     exportedAt: new Date().toISOString(),
     projectName: params.projectName.trim() || `HERMES_${normalizedMotor.Dc}mm`,
     scope: params.scope,
+    attribution: {
+      organization: HERMES_ORGANIZATION,
+      author: HERMES_AUTHOR_NAME,
+      license: `© ${HERMES_RELEASE_YEAR} ${HERMES_ORGANIZATION} — Academic & Experimental Use`,
+    },
     ...(includeInputs
       ? {
           inputs: {

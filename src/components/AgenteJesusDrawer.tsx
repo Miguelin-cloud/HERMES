@@ -1,12 +1,9 @@
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { Bot, X } from 'lucide-react';
 import { Language, translations } from '../lib/i18n';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ModuleNotInstalledNotice } from './ModuleNotInstalledNotice';
-
-const AgenteJesusPanel = lazy(() =>
-  import('./RoadmapPreviewTabs').then((m) => ({ default: m.AgenteJesusPanel }))
-);
+import { AgenteJesusPanel } from './RoadmapPreviewTabs';
 
 interface AgenteJesusDrawerProps {
   isOpen: boolean;
@@ -79,15 +76,7 @@ export const AgenteJesusDrawer: React.FC<AgenteJesusDrawerProps> = ({
             <ModuleNotInstalledNotice moduleId="agente_jesus" lang={lang} theme={theme} />
           ) : (
             <ErrorBoundary>
-              <Suspense
-                fallback={
-                  <div className="p-6 text-xs font-mono text-muted-foreground">
-                    {t.mc_processing}
-                  </div>
-                }
-              >
-                <AgenteJesusPanel lang={lang} theme={theme} />
-              </Suspense>
+              <AgenteJesusPanel lang={lang} theme={theme} />
             </ErrorBoundary>
           )}
         </div>

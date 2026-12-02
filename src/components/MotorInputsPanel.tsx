@@ -283,6 +283,7 @@ interface MotorInputsPanelProps {
   thermoCoverage?: MotorThermochemistryCoverage;
   coupledPadPatmMPa?: number;
   onOpenMissionControl?: () => void;
+  onOpenScientificReference?: (chapterId: import('../lib/scientificReference').ScientificChapterId) => void;
 }
 
 export const MotorInputsPanel: React.FC<MotorInputsPanelProps> = ({
@@ -318,6 +319,7 @@ export const MotorInputsPanel: React.FC<MotorInputsPanelProps> = ({
   thermoCoverage,
   coupledPadPatmMPa,
   onOpenMissionControl,
+  onOpenScientificReference,
 }) => {
   const { totalGrainsLengthMm: totalGrainsLength, maxGrainD0Mm: maxGrainD0, hasRadialClearanceError } = motorValidation;
   const totalPropellantMass = totalPropellantMassKg.toFixed(3);
@@ -453,9 +455,21 @@ export const MotorInputsPanel: React.FC<MotorInputsPanelProps> = ({
                   {setSimulationMode && (
                     <div className="p-2 flex flex-col gap-1" title={simulationMode === 'coupled' ? t.sim_mode_coupled_desc : t.sim_mode_static_desc}>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-foreground truncate">
-                          {t.opt_model_patm || 'Variable Ambient Pressure Patm(h)'}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[11px] font-medium text-foreground truncate">
+                            {t.opt_model_patm || 'Variable Ambient Pressure Patm(h)'}
+                          </span>
+                          {onOpenScientificReference && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenScientificReference('flight_patm')}
+                              title="Ver formulación matemática e hipótesis de Patm(h)"
+                              className="text-[10px] font-mono font-semibold text-primary hover:underline cursor-pointer shrink-0"
+                            >
+                              fx
+                            </button>
+                          )}
+                        </div>
                         <div className="flex items-center bg-muted/80 border border-border rounded p-0.5 gap-0.5 shrink-0">
                           <button
                             type="button"
@@ -503,9 +517,21 @@ export const MotorInputsPanel: React.FC<MotorInputsPanelProps> = ({
                   {setTemperatureMode && (
                     <div className="p-2 flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-foreground truncate">
-                          {t.opt_model_temp || 'Variable Chamber Temp T₀(t)'}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[11px] font-medium text-foreground truncate">
+                            {t.opt_model_temp || 'Variable Chamber Temp T₀(t)'}
+                          </span>
+                          {onOpenScientificReference && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenScientificReference('thermochemistry')}
+                              title="Ver formulación matemática e hipótesis de T0(t)"
+                              className="text-[10px] font-mono font-semibold text-primary hover:underline cursor-pointer shrink-0"
+                            >
+                              fx
+                            </button>
+                          )}
+                        </div>
                         <div className="flex items-center bg-muted/80 border border-border rounded p-0.5 gap-0.5 shrink-0">
                           <button
                             type="button"

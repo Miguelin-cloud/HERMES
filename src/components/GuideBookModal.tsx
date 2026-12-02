@@ -24,7 +24,8 @@ import {
   Wind,
   GitCompare,
   Globe,
-  AlertTriangle
+  AlertTriangle,
+  FlaskConical,
 } from 'lucide-react';
 import {
   resetCompletedTours,
@@ -32,6 +33,7 @@ import {
   COMPLETED_TOURS_STORAGE_KEY
 } from './InteractiveTourOverlay';
 import { Language } from '../lib/i18n';
+import { ScientificChapterId } from '../lib/scientificReference';
 
 export interface GuideDefinition {
   id: string;
@@ -76,6 +78,7 @@ interface GuideBookModalProps {
   onApplyPresetMotor: (type: 'bates_j' | 'star_k' | 'apcp_l' | 'nozzle_opt') => void;
   lang: Language;
   onChangeGuideLang: (lang: Language) => void;
+  onOpenScientificReference?: (chapterId?: ScientificChapterId) => void;
   hasResults?: boolean;
   theme: string;
 }
@@ -94,6 +97,7 @@ export function GuideBookModal({
   onApplyPresetMotor,
   lang,
   onChangeGuideLang,
+  onOpenScientificReference,
   hasResults = false,
 }: GuideBookModalProps) {
   const loc = <T,>(es: T, en: T, fr: T, it: T): T => {
@@ -835,6 +839,28 @@ export function GuideBookModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenScientificReference && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onClose();
+                  onOpenScientificReference('numerical_core');
+                }}
+                className="h-8 px-2.5 text-xs font-semibold gap-1.5 border-primary/35 bg-primary/10 text-primary hover:bg-primary/15 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {loc(
+                    'Metodología y Citas',
+                    'Math & Citations',
+                    'Méthodologie & Citations',
+                    'Metodologia e Citazioni'
+                  )}
+                </span>
+              </Button>
+            )}
             {/* Guide Book & Tour Language Switcher */}
             <div
               className="flex items-center gap-1 rounded-lg border border-border bg-background/80 p-1"

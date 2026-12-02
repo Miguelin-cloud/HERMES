@@ -20,6 +20,7 @@ import {
   renderEngineeringChartDataUrl,
   sanitizePdfText,
 } from './pdfReport';
+import { HERMES_ORGANIZATION, HERMES_SHORT_NAME, HERMES_VERSION, getProjectLegalLabels } from './projectMetadata';
 
 export interface StudyPdfReportOptions {
   studyState: StudyState;
@@ -74,6 +75,7 @@ function getStudyPdfLabels(lang: Language): StudyPdfLabels {
       pageWord: 'Página',
       ofWord: 'de',
       footerDept: 'Departamento de Propulsión COHETEROS',
+      disclaimerLine: getProjectLegalLabels('es').pdfDisclaimerLine,
       defaultStudyTitle: 'Estudio Comparativo de Motores y Ensayos',
       summarySection: '1. COMPARATIVA DE IMPULSO TOTAL, PRESIONES Y MÉTRICAS CLAVE',
       impulseBarTitle: 'Comparativa Visual de Impulso Total It [N·s]',
@@ -119,6 +121,7 @@ function getStudyPdfLabels(lang: Language): StudyPdfLabels {
       pageWord: 'Page',
       ofWord: 'sur',
       footerDept: 'Département Propulsion COHETEROS',
+      disclaimerLine: getProjectLegalLabels('fr').pdfDisclaimerLine,
       defaultStudyTitle: 'Étude Comparative Moteurs & Essais',
       summarySection: '1. COMPARATIF IMPULSION TOTALE, PRESSIONS & MÉTRIQUES CLÉS',
       impulseBarTitle: "Comparatif Visuel d'Impulsion Totale It [N·s]",
@@ -164,6 +167,7 @@ function getStudyPdfLabels(lang: Language): StudyPdfLabels {
       pageWord: 'Pagina',
       ofWord: 'di',
       footerDept: 'Dipartimento Propulsione COHETEROS',
+      disclaimerLine: getProjectLegalLabels('it').pdfDisclaimerLine,
       defaultStudyTitle: 'Studio Comparativo Motori e Prove',
       summarySection: '1. CONFRONTO IMPULSO TOTALE, PRESSIONI E METRICHE CHIAVE',
       impulseBarTitle: 'Confronto Visivo Impulso Totale It [N·s]',
@@ -208,6 +212,7 @@ function getStudyPdfLabels(lang: Language): StudyPdfLabels {
     pageWord: 'Page',
     ofWord: 'of',
     footerDept: 'COHETEROS Propulsion Department',
+    disclaimerLine: getProjectLegalLabels('en').pdfDisclaimerLine,
     defaultStudyTitle: 'Motor & Test Stand Comparative Study',
     summarySection: '1. TOTAL IMPULSE, PRESSURE & KEY METRICS COMPARISON',
     impulseBarTitle: 'Visual Comparison of Total Impulse It [N·s]',
@@ -379,11 +384,18 @@ export function buildStudyPdfDocument(
   }));
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const legal = getProjectLegalLabels(opts.lang || 'en');
   const now = new Date();
   const pad2 = (n: number) => String(n).padStart(2, '0');
   const exportedStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
   const docRef = `STD-${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}`;
   const reportTitle = studyState.studyTitle.trim() || labels.defaultStudyTitle;
+  doc.setProperties({
+    title: sanitizePdfText(reportTitle),
+    subject: sanitizePdfText(labels.reportHeader),
+    author: sanitizePdfText(legal.internalAuthorMeta),
+    creator: `${HERMES_SHORT_NAME} v${HERMES_VERSION} — ${HERMES_ORGANIZATION}`,
+  });
 
   const pMult = studyState.pressureUnit === 'bar' ? 10 : 1;
   const pUnitStr = studyState.pressureUnit;

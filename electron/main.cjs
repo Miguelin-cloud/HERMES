@@ -94,8 +94,65 @@ if (!gotTheLock) {
   let isRelaunching = false;
   let healthyTimer = null;
 
+  const ACTIVATION_FILE_PATH = path.join(userDataDir, 'hermes-activation.json');
+
+  function readDesktopActivation() {
+    try {
+      if (!fs.existsSync(ACTIVATION_FILE_PATH)) return null;
+      const parsed = JSON.parse(fs.readFileSync(ACTIVATION_FILE_PATH, 'utf8'));
+      if (!parsed || typeof parsed !== 'object') return null;
+      const out = {};
+      if (typeof parsed.token === 'string' && parsed.token.length <= 1024) {
+        out.token = parsed.token;
+      }
+      if (typeof parsed.clubProof === 'string' && /^[a-f0-9]{64}$/i.test(parsed.clubProof)) {
+        out.clubProof = parsed.clubProof.toLowerCase();
+      }
+      return out.token || out.clubProof ? out : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeDesktopActivation(payload) {
+    try {
+      if (!payload || typeof payload !== 'object') {
+        if (fs.existsSync(ACTIVATION_FILE_PATH)) {
+          fs.unlinkSync(ACTIVATION_FILE_PATH);
+        }
+        return true;
+      }
+      const clean = {};
+      if (typeof payload.token === 'string' && payload.token.length > 0 && payload.token.length <= 1024) {
+        clean.token = payload.token;
+      }
+      if (typeof payload.clubProof === 'string' && /^[a-f0-9]{64}$/i.test(payload.clubProof)) {
+        clean.clubProof = payload.clubProof.toLowerCase();
+      }
+      if (!clean.token && !clean.clubProof) {
+        if (fs.existsSync(ACTIVATION_FILE_PATH)) {
+          fs.unlinkSync(ACTIVATION_FILE_PATH);
+        }
+        return true;
+      }
+      fs.mkdirSync(userDataDir, { recursive: true });
+      fs.writeFileSync(ACTIVATION_FILE_PATH, JSON.stringify(clean), { encoding: 'utf8', mode: 0o600 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   ipcMain.on('hermes:get-installed-modules-sync', (event) => {
     event.returnValue = readInstalledModulesManifest();
+  });
+
+  ipcMain.on('hermes:read-activation-sync', (event) => {
+    event.returnValue = readDesktopActivation();
+  });
+
+  ipcMain.on('hermes:write-activation-sync', (event, payload) => {
+    event.returnValue = writeDesktopActivation(payload);
   });
 
   function isSafeExternalMailto(rawUrl) {
@@ -212,6 +269,7 @@ if (!gotTheLock) {
         allowRunningInsecureContent: false,
         webviewTag: false,
         navigateOnDragDrop: false,
+        devTools: isDev,
         preload: path.join(__dirname, 'preload.cjs'),
       },
       title: 'HERMES V2.1.0',
@@ -296,6 +354,15 @@ if (!gotTheLock) {
       win.webContents.openDevTools();
     } else {
       win.setMenu(null);
+      win.webContents.on('before-input-event', (event, input) => {
+        const key = (input.key || '').toLowerCase();
+        const isInspectorCombo =
+          key === 'f12' ||
+          ((input.control || input.meta) && input.shift && (key === 'i' || key === 'j' || key === 'c'));
+        if (isInspectorCombo) {
+          event.preventDefault();
+        }
+      });
       win.loadFile(path.join(__dirname, '../dist/index.html'));
     }
   }

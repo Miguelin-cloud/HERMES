@@ -250,7 +250,7 @@ export function SplashScreen({
       }
       if (e.key === 'Enter' || e.key === ' ') {
         const targetEl = e.target as HTMLElement | null;
-        if (targetEl?.closest('[data-quote-nav]')) {
+        if (targetEl?.closest('[data-quote-nav]') || targetEl?.closest('[data-splash-secondary]')) {
           return;
         }
         e.preventDefault();
@@ -543,7 +543,7 @@ export function SplashScreen({
         </div>
 
         {/* Single Minimalist Entry Action: START */}
-        <div className="flex items-center justify-center w-full">
+        <div className="flex flex-col items-center justify-center w-full">
           <button
             type="button"
             data-splash-action="start"
