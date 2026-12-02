@@ -35,7 +35,8 @@ import {
   TrendingDown, 
   Minus,
   Sparkles,
-  Gauge
+  Gauge,
+  Thermometer
 } from 'lucide-react';
 
 import { ThemeColors } from '../lib/theme';
@@ -49,7 +50,7 @@ interface DetailedAnalysisViewProps {
   themeColors?: ThemeColors;
 }
 
-type SubTab = 'areas' | 'kn' | 'burn_rate' | 'mass_flow';
+type SubTab = 'areas' | 'kn' | 'burn_rate' | 'mass_flow' | 'temperature';
 
 export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
   results,
@@ -66,7 +67,7 @@ export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
   useEffect(() => {
     const handler = (e: Event) => {
       const next = (e as CustomEvent)?.detail;
-      if (next === 'areas' || next === 'kn' || next === 'burn_rate' || next === 'mass_flow') {
+      if (next === 'areas' || next === 'kn' || next === 'burn_rate' || next === 'mass_flow' || next === 'temperature') {
         setActiveSubTab(next);
       }
     };
@@ -145,6 +146,7 @@ export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
         mass_percent: Number(massPercent.toFixed(1)),
         Ab_total: Number(totalAb_cm2.toFixed(2)),
         At_mm2: Number(at_mm2.toFixed(2)),
+        T0_K: Number(Math.max(0, results.T0_K?.[i] ?? 0).toFixed(1)),
       };
 
       // Incluir áreas de cada grano individual
@@ -256,6 +258,23 @@ export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
     return { mdotMax_gs, mdotAvg_gs, initialMass_g, consumedPct };
   }, [results]);
 
+  const tempAnalysis = useMemo(() => {
+    const t0Arr = results.T0_K || [];
+    const activeVals = t0Arr.filter((v, idx) => (results.mgra_total?.[idx] ?? 0) > 0 || v > 350);
+    const t0Max = results.summary.T0_max_K ?? (t0Arr.length > 0 ? Math.max(...t0Arr) : 0);
+    const t0Avg =
+      results.summary.T0_avg_K ??
+      (activeVals.length > 0 ? activeVals.reduce((s, v) => s + v, 0) / activeVals.length : 0);
+    const t0Init = t0Arr.length > 0 ? t0Arr[0] : 0;
+    const t0Final = t0Arr.length > 0 ? t0Arr[t0Arr.length - 1] : 0;
+    const t0Nominal = results.summary.T0_nominal_K ?? 0;
+    const t0EndBurn = results.summary.T0_end_burn_K ?? t0Avg;
+    const isVariable = results.effectiveTemperatureMode === 'variable';
+    const isFallback =
+      results.temperatureMode === 'variable' && results.effectiveTemperatureMode !== 'variable';
+    return { t0Max, t0Avg, t0Init, t0Final, t0Nominal, t0EndBurn, isVariable, isFallback };
+  }, [results]);
+
   return (
     <div id="detailed-analysis-container" className="flex flex-col h-full w-full gap-3 pb-8">
       {/* ── Sub-navigation Switcher Header ── */}
@@ -316,6 +335,20 @@ export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
             <Weight size={14} />
             <span>{t.subtab_mass_flow}</span>
           </button>
+
+          <button
+            id="subtab-btn-temperature"
+            data-tour="subtab-btn-temperature"
+            onClick={() => setActiveSubTab('temperature')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
+              activeSubTab === 'temperature'
+                ? 'bg-primary text-primary-foreground'
+                : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+            }`}
+          >
+            <Thermometer size={14} />
+            <span>{t.subtab_temperature || 'Chamber Temp (T0)'}</span>
+          </button>
         </div>
 
         <button
@@ -343,6 +376,7 @@ export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
               {activeSubTab === 'kn' && t.kn_title}
               {activeSubTab === 'burn_rate' && t.burn_rate_title}
               {activeSubTab === 'mass_flow' && t.mass_flow_title}
+              {activeSubTab === 'temperature' && (t.temp_title || 'Combustion Chamber Gas Temperature (T0)')}
             </span>
           </div>
           <p className="text-muted-foreground font-sans text-[12px] leading-relaxed">
@@ -350,6 +384,7 @@ export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
             {activeSubTab === 'kn' && t.kn_desc}
             {activeSubTab === 'burn_rate' && t.burn_rate_desc}
             {activeSubTab === 'mass_flow' && t.mass_flow_desc}
+            {activeSubTab === 'temperature' && (t.temp_desc || 'Stagnation gas temperature T0 inside the combustion chamber throughout burn and tail-off.')}
           </p>
         </div>
       )}
@@ -959,6 +994,181 @@ export const DetailedAnalysisView: React.FC<DetailedAnalysisViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ──────────────────────────────────────────────────────────────────────────
+          SUB-TAB 5: CHAMBER GAS TEMPERATURE (T0)
+      ────────────────────────────────────────────────────────────────────────── */}
+      {activeSubTab === 'temperature' && (
+        <div id="subtab-content-temperature" className="flex flex-col gap-4">
+          {/* Active Temperature Model Status Banner */}
+          <div
+            className={`px-3.5 py-2.5 rounded-lg border text-xs font-mono flex flex-wrap items-center justify-between gap-2 ${
+              tempAnalysis.isFallback
+                ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                : tempAnalysis.isVariable
+                  ? 'border-orange-500/45 bg-orange-500/10 text-orange-700 dark:text-orange-300'
+                  : 'border-border bg-card text-muted-foreground'
+            }`}
+          >
+            <span>
+              {tempAnalysis.isFallback
+                ? `▲ ${(t.temp_fallback_banner || 'Classic constant T₀ used (missing composition: {props})').replace(
+                    '{props}',
+                    (results.missingThermoPropellants || []).join(', ') || 'propellant'
+                  )}`
+                : tempAnalysis.isVariable
+                  ? `● ${t.temp_mode_variable_label || 'Variable T₀(t) — Coupled Open-Chamber Energy Balance + Kirchhoff'}`
+                  : `${t.temp_mode_constant_label || 'Classic Constant-T₀ Model'} (${tempAnalysis.t0Nominal > 0 ? `${tempAnalysis.t0Nominal.toFixed(1)} K` : `${tempAnalysis.t0Avg.toFixed(1)} K`})`}
+            </span>
+            {tempAnalysis.t0Nominal > 0 && (
+              <span className="tabular-nums">
+                {t.temp_nominal_ref || 'Classic Ref'}: <strong>{tempAnalysis.t0Nominal.toFixed(1)} K</strong>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3 rounded-lg bg-card border border-border flex flex-col">
+              <span className="text-[11px] font-mono text-muted-foreground uppercase">T0 (t = 0)</span>
+              <div className="flex items-baseline gap-1 mt-1 font-mono tabular-nums">
+                <span className="text-xl font-bold text-primary">{tempAnalysis.t0Init.toFixed(1)}</span>
+                <span className="text-[10px] text-muted-foreground">K</span>
+              </div>
+              <span className="text-[10px] font-mono text-muted-foreground mt-0.5">
+                {(tempAnalysis.t0Init - 273.15).toFixed(1)} °C
+              </span>
+            </div>
+
+            <div className="p-3 rounded-lg bg-card border border-border flex flex-col">
+              <span className="text-[11px] font-mono text-muted-foreground uppercase">{t.max_temp || 'Max Temp (T0)'}</span>
+              <div className="flex items-baseline gap-1 mt-1 font-mono tabular-nums">
+                <span className="text-xl font-bold text-orange-500">{tempAnalysis.t0Max.toFixed(1)}</span>
+                <span className="text-[10px] text-muted-foreground">K</span>
+              </div>
+              <span className="text-[10px] font-mono text-muted-foreground mt-0.5">
+                {(tempAnalysis.t0Max - 273.15).toFixed(1)} °C
+              </span>
+            </div>
+
+            <div className="p-3 rounded-lg bg-card border border-border flex flex-col">
+              <span className="text-[11px] font-mono text-muted-foreground uppercase">{t.avg_temp || 'Avg Temp (T0)'}</span>
+              <div className="flex items-baseline gap-1 mt-1 font-mono tabular-nums">
+                <span className="text-xl font-bold text-foreground">{tempAnalysis.t0Avg.toFixed(1)}</span>
+                <span className="text-[10px] text-muted-foreground">K</span>
+              </div>
+              <span className="text-[10px] font-mono text-muted-foreground mt-0.5">
+                {(tempAnalysis.t0Avg - 273.15).toFixed(1)} °C
+              </span>
+            </div>
+
+            <div className="p-3 rounded-lg bg-card border border-border flex flex-col">
+              <span className="text-[11px] font-mono text-muted-foreground uppercase">{t.temp_end_burn || 'Burnout T0'}</span>
+              <div className="flex items-baseline gap-1 mt-1 font-mono tabular-nums">
+                <span className="text-xl font-bold text-foreground">{tempAnalysis.t0EndBurn.toFixed(1)}</span>
+                <span className="text-[10px] text-muted-foreground">K</span>
+              </div>
+              <span className="text-[10px] font-mono text-muted-foreground mt-0.5">
+                {(tempAnalysis.t0EndBurn - 273.15).toFixed(1)} °C
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col bg-card rounded-lg border border-border overflow-hidden min-h-[440px]">
+            <div className="py-2 px-3.5 bg-card-header text-card-header-foreground border-b border-border flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Thermometer size={15} className="text-orange-500" />
+                <span className="text-xs font-mono font-semibold uppercase tracking-wider text-card-header-foreground">
+                  {t.temp_vs_time || 'Chamber Temp (T0) vs Time'}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono text-muted-foreground">K vs Time</span>
+            </div>
+            <div className="p-2 pt-4 h-[410px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={timeSeriesData} margin={{ top: 15, right: 35, left: 25, bottom: 30 }}>
+                  <CartesianGrid strokeDasharray="2 4" stroke="var(--border)" vertical={false} />
+                  <XAxis
+                    dataKey="time"
+                    type="number"
+                    domain={[0, 'dataMax']}
+                    tickFormatter={(v) => Number(v).toFixed(2)}
+                    tick={{ fontSize: 11, fontFamily: 'monospace', fill: 'var(--muted-foreground)' }}
+                    height={40}
+                  >
+                    <ChartLabel value={t.axis_time} position="insideBottom" offset={-10} className="fill-muted-foreground font-mono text-[11px]" />
+                  </XAxis>
+                  <YAxis
+                    domain={[0, (dataMax: number) => Math.max(400, Math.ceil(Math.max(dataMax, tempAnalysis.t0Nominal) * 1.1))]}
+                    tickFormatter={(v) => Number(v).toFixed(0)}
+                    tick={{ fontSize: 11, fontFamily: 'monospace', fill: 'var(--muted-foreground)' }}
+                    width={60}
+                  >
+                    <ChartLabel value={t.axis_temp_k || 'Temperature (K)'} angle={-90} position="insideLeft" offset={10} className="fill-muted-foreground font-mono text-[11px]" />
+                  </YAxis>
+                  <Tooltip
+                    formatter={(val: any) => [`${Number(val).toFixed(1)} K (${(Number(val) - 273.15).toFixed(1)} °C)`, 'T0']}
+                    labelFormatter={(lbl) => `T+ ${Number(lbl).toFixed(3)}s`}
+                    contentStyle={tooltipStyle}
+                  />
+                  <Legend verticalAlign="top" align="right" wrapperStyle={{ fontSize: '11px', fontFamily: 'monospace', paddingBottom: '8px' }} />
+                  {tempAnalysis.t0Nominal > 0 && (
+                    <ReferenceLine
+                      y={tempAnalysis.t0Nominal}
+                      stroke="#64748b"
+                      strokeDasharray="6 4"
+                      strokeWidth={1.5}
+                      label={{
+                        value: `${t.temp_nominal_ref || 'Classic Ref'}: ${tempAnalysis.t0Nominal.toFixed(0)} K`,
+                        position: 'insideTopLeft',
+                        fill: '#64748b',
+                        fontSize: 10,
+                        fontFamily: 'monospace',
+                      }}
+                    />
+                  )}
+                  <Line isAnimationActive={false} type="monotone" dataKey="T0_K" stroke="#f97316" strokeWidth={2.2} dot={false} name="T0 (K)" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {results.thermochemistrySummary && results.thermochemistrySummary.length > 0 && (
+            <div className="p-4 rounded-lg bg-card border border-border space-y-2.5">
+              <div className="text-xs font-mono font-bold uppercase tracking-wider text-foreground">
+                {lang === 'es' ? 'Desglose Termoquímico por Grano' : 'Per-Grain Thermochemical Coverage'}
+              </div>
+              <div className="rounded-lg border border-border overflow-x-auto bg-background">
+                <table className="w-full text-xs font-mono tabular-nums">
+                  <thead>
+                    <tr className="bg-muted/40 border-b border-border text-[11px] text-muted-foreground font-semibold">
+                      <th className="py-2 px-3 text-left">{lang === 'es' ? 'Grano' : 'Grain'}</th>
+                      <th className="py-2 px-3 text-left">{t.propellant || 'Propellant'}</th>
+                      <th className="py-2 px-3 text-left">{lang === 'es' ? 'Fuente / Composición' : 'Source / Composition'}</th>
+                      <th className="py-2 px-3 text-right">ΔH°r [MJ/kg]</th>
+                      <th className="py-2 px-3 text-right">ΔCp [J/kg·K]</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {results.thermochemistrySummary.map((item) => (
+                      <tr key={item.grainIndex}>
+                        <td className="py-1.5 px-3 font-semibold">#{item.grainIndex}</td>
+                        <td className="py-1.5 px-3">{item.propellantName}</td>
+                        <td className="py-1.5 px-3 text-muted-foreground">{item.source}</td>
+                        <td className="py-1.5 px-3 text-right">
+                          {item.deltaHRefJKg !== undefined ? (item.deltaHRefJKg / 1e6).toFixed(3) : '—'}
+                        </td>
+                        <td className="py-1.5 px-3 text-right">
+                          {item.deltaCpRefJKgK !== undefined ? item.deltaCpRefJKgK.toFixed(1) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

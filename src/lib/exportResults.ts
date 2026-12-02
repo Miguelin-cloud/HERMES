@@ -8,11 +8,12 @@ import {
   getPropellantData,
 } from './types';
 import { MotorStructureResult } from './motorStructure';
-import { ApogeeResult } from './apogee';
+import { ApogeeResult, getAtmosphericPressurePa } from './apogee';
 import { MissionControlSnapshot } from './missionControlStorage';
 import { getGrainModule, resolveCustomGrainShape } from './grains';
 import { getGrainShapeLabel } from './grains/labels';
 import { Language, translations } from './i18n';
+import { resolvePropellantThermochemistry } from './thermochemistry';
 
 export type CsvDecimalSeparator = 'dot' | 'comma';
 export type ExcelOrientation = 'columns' | 'rows';
@@ -35,6 +36,9 @@ export interface GncTimeSeriesRow {
   'r_burn (mm/s)': number;
   'At (mm2)': number;
   'Ab_total (mm2)': number;
+  'T0 (K)'?: number;
+  'Patm (MPa)'?: number;
+  'Flight_Alt_Burn (m)'?: number;
 }
 
 export interface ExportSimulationPackageArgs {
@@ -69,6 +73,8 @@ export function computeDmpropDt(res: SimulationResults, index: number): number {
 export function buildGncTimeSeriesRows(res: SimulationResults): GncTimeSeriesRow[] {
   const rows: GncTimeSeriesRow[] = [];
   const len = res.t.length;
+  const isCoupled = res.simulationMode === 'coupled' && Boolean(res.Patm_MPa && res.Patm_MPa.length > 0);
+  const isVariableTemp = res.effectiveTemperatureMode === 'variable' && Boolean(res.T0_K && res.T0_K.length > 0);
 
   for (let i = 0; i < len; i++) {
     const pAbs = Math.max(0, res.P0_MPa[i] || 0);
@@ -80,7 +86,7 @@ export function buildGncTimeSeriesRows(res: SimulationResults): GncTimeSeriesRow
     const mdotGen = Math.max(0, res.mdot_gen?.[i] ?? 0);
     const mdotNoz = Math.max(0, res.mdot_noz?.[i] ?? 0);
 
-    rows.push({
+    const row: GncTimeSeriesRow = {
       'Time (s)': roundNum(res.t[i] || 0, 5),
       'P0_abs (MPa)': roundNum(pAbs, 5),
       'P0_gage (MPa)': roundNum(pGage, 5),
@@ -98,7 +104,18 @@ export function buildGncTimeSeriesRows(res: SimulationResults): GncTimeSeriesRow
       'r_burn (mm/s)': roundNum(res.r_burn?.[i] ?? 0, 3),
       'At (mm2)': roundNum(res.At_mm2?.[i] ?? 0, 3),
       'Ab_total (mm2)': roundNum(res.Ab_total?.[i] ?? 0, 2),
-    });
+    };
+
+    if (isVariableTemp) {
+      row['T0 (K)'] = roundNum(Math.max(0, res.T0_K?.[i] ?? 0), 2);
+    }
+
+    if (isCoupled) {
+      row['Patm (MPa)'] = roundNum(Math.max(0, res.Patm_MPa?.[i] ?? 0), 5);
+      row['Flight_Alt_Burn (m)'] = roundNum(res.flightAltitude_m?.[i] ?? 0, 2);
+    }
+
+    rows.push(row);
   }
 
   return rows;
@@ -142,6 +159,8 @@ interface LocalizedExportLabels {
   avgKn: string;
   maxBurnRate: string;
   avgBurnRate: string;
+  maxChamberTemp: string;
+  avgChamberTemp: string;
   predApogeeAgl: string;
   predApogeeAsl: string;
   timeToApogee: string;
@@ -190,6 +209,7 @@ interface LocalizedExportLabels {
   mcOuterDiam: string;
   mcLaunchAlt: string;
   mcAmbientTemp: string;
+  mcPadPressure: string;
   mcRailAngle: string;
   mcRailLen: string;
   mcWindSpeed: string;
@@ -199,6 +219,20 @@ interface LocalizedExportLabels {
   mcAeroCurve: string;
   mcStdCurve: string;
   mcCustomCurve: string;
+  simModeLabel: string;
+  simModeStatic: string;
+  simModeCoupled: string;
+  burnoutAltLabel: string;
+  patmRangeLabel: string;
+  tempModelLabel: string;
+  tempModelConstant: string;
+  tempModelVariable: string;
+  tempModelFallback: string;
+  tempFallbackPropsLabel: string;
+  t0NominalLabel: string;
+  t0EndBurnLabel: string;
+  grainThermoLabel: string;
+  grainThermoMissing: string;
 }
 
 function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
@@ -241,6 +275,8 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       avgKn: 'Kn Medio',
       maxBurnRate: 'Velocidad de Quemado Máx. (r)',
       avgBurnRate: 'Velocidad de Quemado Media (r)',
+      maxChamberTemp: 'Temperatura Cámara Máx. (T0)',
+      avgChamberTemp: 'Temperatura Cámara Media (T0)',
       predApogeeAgl: 'Apogeo Previsto (AGL)',
       predApogeeAsl: 'Apogeo Previsto (ASL)',
       timeToApogee: 'Tiempo al Apogeo',
@@ -289,6 +325,7 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       mcOuterDiam: 'Diámetro Exterior Cohete',
       mcLaunchAlt: 'Altitud Lanzamiento (ASL)',
       mcAmbientTemp: 'Temperatura Ambiental Rampa',
+      mcPadPressure: 'Presión en Rampa',
       mcRailAngle: 'Ángulo Rampa (FPA)',
       mcRailLen: 'Longitud Rampa',
       mcWindSpeed: 'Viento a Altura de Rampa',
@@ -298,6 +335,20 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       mcAeroCurve: 'Curva Mach vs Cd',
       mcStdCurve: 'Curva Estándar',
       mcCustomCurve: 'Personalizada Activa',
+      simModeLabel: 'Modelo de Presión Ambiental',
+      simModeStatic: 'Estático (Pamb constante)',
+      simModeCoupled: 'Avanzado (Vuelo acoplado Patm(h))',
+      burnoutAltLabel: 'Altitud en Burnout (AGL)',
+      patmRangeLabel: 'Presión Ambiental Patm (Máx -> Mín)',
+      tempModelLabel: 'Modelo de Temperatura en Cámara (T0)',
+      tempModelConstant: 'Clásico (T0 constante)',
+      tempModelVariable: 'Variable T0(t) (Kirchhoff + Balance energético)',
+      tempModelFallback: 'Clásico T0 constante (Fallback por falta de composición)',
+      tempFallbackPropsLabel: 'Propelentes sin datos químicos',
+      t0NominalLabel: 'Temperatura Nominal de Referencia (T0 * etac)',
+      t0EndBurnLabel: 'Temperatura Cámara en Burnout (T0)',
+      grainThermoLabel: 'Termoquímica (T0 Variable)',
+      grainThermoMissing: 'Sin composición química (usa T0 constante)',
     };
   }
   if (lang === 'fr') {
@@ -339,6 +390,8 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       avgKn: 'Kn Moyen',
       maxBurnRate: 'Vitesse Combustion Max (r)',
       avgBurnRate: 'Vitesse Combustion Moyenne (r)',
+      maxChamberTemp: 'Température Chambre Max (T0)',
+      avgChamberTemp: 'Température Chambre Moyenne (T0)',
       predApogeeAgl: 'Apogée Prévu (AGL)',
       predApogeeAsl: 'Apogée Prévu (ASL)',
       timeToApogee: 'Temps à l\'Apogée',
@@ -387,6 +440,7 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       mcOuterDiam: 'Diamètre Externe Fusée',
       mcLaunchAlt: 'Altitude Lancement (ASL)',
       mcAmbientTemp: 'Température Ambiante Rampe',
+      mcPadPressure: 'Pression Rampe',
       mcRailAngle: 'Angle Rampe (FPA)',
       mcRailLen: 'Longueur Rampe',
       mcWindSpeed: 'Vent à Hauteur Rampe',
@@ -396,6 +450,20 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       mcAeroCurve: 'Courbe Mach vs Cd',
       mcStdCurve: 'Courbe Standard',
       mcCustomCurve: 'Personnalisée Active',
+      simModeLabel: 'Modèle de Pression Ambiante',
+      simModeStatic: 'Statique (Pamb constante)',
+      simModeCoupled: 'Avancé (Vol couplé Patm(h))',
+      burnoutAltLabel: 'Altitude Extinction (AGL)',
+      patmRangeLabel: 'Pression Ambiante Patm (Max -> Min)',
+      tempModelLabel: 'Modèle de Température Chambre (T0)',
+      tempModelConstant: 'Classique (T0 constante)',
+      tempModelVariable: 'Variable T0(t) (Kirchhoff + Bilan énergétique)',
+      tempModelFallback: 'Classique T0 constante (Fallback : composition manquante)',
+      tempFallbackPropsLabel: 'Propergols sans composition',
+      t0NominalLabel: 'Température Nominale de Référence (T0 * etac)',
+      t0EndBurnLabel: 'Température Chambre Extinction (T0)',
+      grainThermoLabel: 'Thermochimie (T0 Variable)',
+      grainThermoMissing: 'Sans composition chimique (T0 constante)',
     };
   }
   if (lang === 'it') {
@@ -437,6 +505,8 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       avgKn: 'Kn Medio',
       maxBurnRate: 'Velocità Combustione Max (r)',
       avgBurnRate: 'Velocità Combustione Media (r)',
+      maxChamberTemp: 'Temperatura Camera Max (T0)',
+      avgChamberTemp: 'Temperatura Camera Media (T0)',
       predApogeeAgl: 'Apogeo Previsto (AGL)',
       predApogeeAsl: 'Apogeo Previsto (ASL)',
       timeToApogee: 'Tempo all\'Apogeo',
@@ -485,6 +555,7 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       mcOuterDiam: 'Diametro Esterno Razzo',
       mcLaunchAlt: 'Altitudine Lancio (ASL)',
       mcAmbientTemp: 'Temperatura Ambientale Rampa',
+      mcPadPressure: 'Pressione Rampa',
       mcRailAngle: 'Angolo Rampa (FPA)',
       mcRailLen: 'Lunghezza Rampa',
       mcWindSpeed: 'Vento ad Altezza Rampa',
@@ -494,6 +565,20 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
       mcAeroCurve: 'Curva Mach vs Cd',
       mcStdCurve: 'Curva Standard',
       mcCustomCurve: 'Personalizzata Attiva',
+      simModeLabel: 'Modello Pressione Ambientale',
+      simModeStatic: 'Statico (Pamb costante)',
+      simModeCoupled: 'Avanzato (Volo accoppiato Patm(h))',
+      burnoutAltLabel: 'Quota Burnout (AGL)',
+      patmRangeLabel: 'Pressione Ambientale Patm (Max -> Min)',
+      tempModelLabel: 'Modello Temperatura Camera (T0)',
+      tempModelConstant: 'Classico (T0 costante)',
+      tempModelVariable: 'Variabile T0(t) (Kirchhoff + Bilancio energetico)',
+      tempModelFallback: 'Classico T0 costante (Fallback: composizione mancante)',
+      tempFallbackPropsLabel: 'Propellenti senza composizione',
+      t0NominalLabel: 'Temperatura Nominale di Riferimento (T0 * etac)',
+      t0EndBurnLabel: 'Temperatura Camera al Burnout (T0)',
+      grainThermoLabel: 'Termochimica (T0 Variabile)',
+      grainThermoMissing: 'Senza composizione chimica (T0 costante)',
     };
   }
   return {
@@ -534,6 +619,8 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
     avgKn: 'Avg Kn',
     maxBurnRate: 'Max Burn Rate (r)',
     avgBurnRate: 'Avg Burn Rate (r)',
+    maxChamberTemp: 'Max Chamber Temp (T0)',
+    avgChamberTemp: 'Avg Chamber Temp (T0)',
     predApogeeAgl: 'Predicted Apogee (AGL)',
     predApogeeAsl: 'Predicted Apogee (ASL)',
     timeToApogee: 'Time to Apogee',
@@ -582,6 +669,7 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
     mcOuterDiam: 'Rocket Outer Diameter',
     mcLaunchAlt: 'Launch Site Altitude (ASL)',
     mcAmbientTemp: 'Ambient Temperature at Pad',
+    mcPadPressure: 'Launch Pad Pressure',
     mcRailAngle: 'Launch Rail Angle (FPA)',
     mcRailLen: 'Launch Rail Length',
     mcWindSpeed: 'Wind Speed at Rail Height',
@@ -591,6 +679,20 @@ function getLocalizedExportLabels(lang: Language): LocalizedExportLabels {
     mcAeroCurve: 'Custom Mach vs Cd Curve',
     mcStdCurve: 'Standard Curve',
     mcCustomCurve: 'Active Custom',
+      simModeLabel: 'Ambient Pressure Model',
+    simModeStatic: 'Static (Constant Pamb)',
+    simModeCoupled: 'Advanced (Coupled Flight Patm(h))',
+    burnoutAltLabel: 'Burnout Altitude (AGL)',
+    patmRangeLabel: 'Ambient Pressure Patm (Max -> Min)',
+    tempModelLabel: 'Chamber Temperature Model (T0)',
+    tempModelConstant: 'Classic (Constant T0)',
+    tempModelVariable: 'Variable T0(t) (Kirchhoff + Energy Balance)',
+    tempModelFallback: 'Classic Constant T0 (Fallback - Missing Composition)',
+    tempFallbackPropsLabel: 'Propellants Missing Composition',
+    t0NominalLabel: 'Classic Reference Temp (T0 * etac)',
+    t0EndBurnLabel: 'Burnout Chamber Temp (T0)',
+    grainThermoLabel: 'Thermochemistry (Variable T0)',
+    grainThermoMissing: 'No chemical composition (uses constant T0)',
   };
 }
 
@@ -604,6 +706,8 @@ function buildSummarySheetRows(
   const fNakkaAvg =
     activeNakka.length > 0 ? activeNakka.reduce((acc, v) => acc + v, 0) / activeNakka.length : 0;
   const initialMassKg = (res.summary.initial_mass_g ?? (res.mgra_total[0] || 0) * 1000) / 1000;
+  const isVariableTemp = res.effectiveTemperatureMode === 'variable';
+  const isTempFallback = res.temperatureMode === 'variable' && res.effectiveTemperatureMode !== 'variable';
 
   const mkRow = (sec: string, metric: string, value: string | number, unit: string) => ({
     [L.colSection]: sec,
@@ -614,6 +718,24 @@ function buildSummarySheetRows(
 
   const rows: Record<string, string | number>[] = [
     mkRow(L.secMotor, L.exportTimestamp, new Date().toISOString(), 'ISO-8601'),
+    mkRow(
+      L.secMotor,
+      L.simModeLabel,
+      res.simulationMode === 'coupled' ? L.simModeCoupled : L.simModeStatic,
+      '-'
+    ),
+    mkRow(
+      L.secMotor,
+      L.tempModelLabel,
+      isVariableTemp ? L.tempModelVariable : isTempFallback ? L.tempModelFallback : L.tempModelConstant,
+      '-'
+    ),
+    ...(isTempFallback && res.missingThermoPropellants && res.missingThermoPropellants.length > 0
+      ? [mkRow(L.secMotor, L.tempFallbackPropsLabel, res.missingThermoPropellants.join(', '), '-')]
+      : []),
+    ...(res.summary.T0_nominal_K !== undefined
+      ? [mkRow(L.secMotor, L.t0NominalLabel, roundNum(res.summary.T0_nominal_K, 2), 'K')]
+      : []),
     mkRow(L.secMotor, L.motorClass, res.summary.motorClass, '-'),
     mkRow(L.secMotor, L.totalImpulse, roundNum(res.summary.It_total_N_s, 2), 'N*s'),
     mkRow(L.secMotor, L.specImpulse, roundNum(res.summary.Isp_total_s, 2), 's'),
@@ -632,6 +754,45 @@ function buildSummarySheetRows(
     mkRow(L.secMotor, L.avgKn, roundNum(res.summary.Kn_avg ?? 0, 2), '-'),
     mkRow(L.secMotor, L.maxBurnRate, roundNum(res.summary.r_max ?? 0, 3), 'mm/s'),
     mkRow(L.secMotor, L.avgBurnRate, roundNum(res.summary.r_avg ?? 0, 3), 'mm/s'),
+    ...(isVariableTemp && res.T0_K && res.T0_K.length > 0
+      ? [
+          mkRow(
+            L.secMotor,
+            L.maxChamberTemp,
+            roundNum(res.summary.T0_max_K ?? Math.max(...res.T0_K), 2),
+            'K'
+          ),
+          mkRow(
+            L.secMotor,
+            L.avgChamberTemp,
+            roundNum(
+              res.summary.T0_avg_K ??
+                (() => {
+                  const vals = res.T0_K!.filter((v) => v > 0);
+                  return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+                })(),
+              2
+            ),
+            'K'
+          ),
+          ...(res.summary.T0_end_burn_K !== undefined
+            ? [mkRow(L.secMotor, L.t0EndBurnLabel, roundNum(res.summary.T0_end_burn_K, 2), 'K')]
+            : []),
+        ]
+      : []),
+    ...(res.simulationMode === 'coupled'
+      ? [
+          mkRow(
+            L.secMotor,
+            L.patmRangeLabel,
+            `${roundNum(res.summary.Patm_max_MPa ?? res.Patm_MPa?.[0] ?? 0.101325, 4)} -> ${roundNum(res.summary.Patm_min_MPa ?? res.Patm_MPa?.[0] ?? 0.101325, 4)}`,
+            'MPa'
+          ),
+          ...(res.summary.burnoutAltitude_m !== undefined
+            ? [mkRow(L.secMotor, L.burnoutAltLabel, roundNum(res.summary.burnoutAltitude_m, 1), 'm')]
+            : []),
+        ]
+      : []),
   ];
 
   if (simApogee) {
@@ -668,7 +829,8 @@ function buildInputsSheetRows(
   motorStruct: MotorStructureResult,
   L: LocalizedExportLabels,
   mcSnapshot?: MissionControlSnapshot | null,
-  lang: Language = 'en'
+  lang: Language = 'en',
+  results?: SimulationResults
 ): Record<string, string | number>[] {
   const mkRow = (grp: string, param: string, value: string | number, unit: string) => ({
     [L.colGroup]: grp,
@@ -676,6 +838,10 @@ function buildInputsSheetRows(
     [L.colValue]: value,
     [L.colUnit]: unit,
   });
+
+  const isVariableTemp = results?.effectiveTemperatureMode === 'variable';
+  const isTempFallback =
+    results?.temperatureMode === 'variable' && results?.effectiveTemperatureMode !== 'variable';
 
   const rows: Record<string, string | number>[] = [
     mkRow(L.grpChamber, L.dcLabel, motor.Dc, 'mm'),
@@ -685,6 +851,26 @@ function buildInputsSheetRows(
     mkRow(L.grpChamber, L.kvLabel, motor.kv, '-'),
     mkRow(L.grpChamber, L.dtLabel, motor.paso_de_tiempo, 's'),
     mkRow(L.grpChamber, L.pambLabel, motor.Pamb, 'MPa'),
+    ...(results
+      ? [
+          mkRow(
+            L.grpChamber,
+            L.simModeLabel,
+            results.simulationMode === 'coupled' ? L.simModeCoupled : L.simModeStatic,
+            '-'
+          ),
+          mkRow(
+            L.grpChamber,
+            L.tempModelLabel,
+            isVariableTemp
+              ? L.tempModelVariable
+              : isTempFallback
+                ? L.tempModelFallback
+                : L.tempModelConstant,
+            '-'
+          ),
+        ]
+      : []),
     mkRow(
       L.grpChamber,
       L.linerLabel,
@@ -709,6 +895,7 @@ function buildInputsSheetRows(
   const tDict = translations[lang] || translations.en;
   grains.forEach((g, idx) => {
     const prop = getPropellantData(g.propellantType, customPropellants);
+    const resolvedThermo = resolvePropellantThermochemistry(prop);
     const grp = `${L.grpGrainPrefix}${idx + 1}`;
     const customShape = g.shape === 10 ? resolveCustomGrainShape(g) : null;
     let dEqVal = g.d0;
@@ -731,6 +918,14 @@ function buildInputsSheetRows(
         `ID ${g.shape}`
       ),
       mkRow(grp, L.grainPropellant, prop.name, `ID ${g.propellantType}`),
+      mkRow(
+        grp,
+        L.grainThermoLabel,
+        resolvedThermo.hasVerifiedData
+          ? `${resolvedThermo.sourceLabel} | dHr=${(resolvedThermo.deltaHRefJKg / 1e6).toFixed(3)} MJ/kg | dCp=${resolvedThermo.deltaCpRefJKgK.toFixed(1)} J/(kg*K)`
+          : L.grainThermoMissing,
+        resolvedThermo.mode
+      ),
       mkRow(grp, L.grainD0, g.D0, 'mm'),
       mkRow(grp, g.shape === 10 ? 'Deq (Port Eq.)' : L.graind0, dEqVal, 'mm'),
       mkRow(grp, L.graind0mayor, g.d0mayor, 'mm'),
@@ -755,6 +950,14 @@ function buildInputsSheetRows(
       mkRow(L.grpMc, L.mcOuterDiam, p.rocketDiameter, 'mm'),
       mkRow(L.grpMc, L.mcLaunchAlt, p.launchAltitude, 'm'),
       mkRow(L.grpMc, L.mcAmbientTemp, p.launchTemp, 'C'),
+      mkRow(
+        L.grpMc,
+        L.mcPadPressure,
+        p.useCustomLaunchPressure
+          ? `${roundNum(p.launchPressureHpa, 2)} hPa (Manual)`
+          : `${roundNum(getAtmosphericPressurePa(p.launchAltitude) / 100, 2)} hPa (Auto ISA)`,
+        'hPa'
+      ),
       mkRow(L.grpMc, L.mcRailAngle, p.flightPathAngle, 'deg'),
       mkRow(L.grpMc, L.mcRailLen, p.railLengthM, 'm'),
       mkRow(L.grpMc, L.mcWindSpeed, p.windSpeedMs, 'm/s'),
@@ -954,7 +1157,8 @@ export function buildSimulationWorkbook(args: ExportSimulationPackageArgs): XLSX
     args.motorStruct,
     L,
     args.mcSnapshot,
-    lang
+    lang,
+    args.results
   );
   appendOrientedSheets(wb, L.sheetInputs, inputRows, orientation);
 
@@ -978,13 +1182,67 @@ function triggerBlobDownload(blob: Blob, downloadFilename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+export function buildCsvMetadataLines(
+  results: SimulationResults,
+  lang: Language = 'en'
+): string[] {
+  const L = getLocalizedExportLabels(lang);
+  const isVariableTemp = results.effectiveTemperatureMode === 'variable';
+  const isTempFallback =
+    results.temperatureMode === 'variable' && results.effectiveTemperatureMode !== 'variable';
+
+  const patmValue = results.simulationMode === 'coupled' ? L.simModeCoupled : L.simModeStatic;
+  const tempValue = isVariableTemp
+    ? L.tempModelVariable
+    : isTempFallback
+      ? L.tempModelFallback
+      : L.tempModelConstant;
+
+  const lines = [
+    `# HERMES Simulation Export (${new Date().toISOString()})`,
+    `# ${L.simModeLabel}: ${patmValue}`,
+    `# ${L.tempModelLabel}: ${tempValue}`,
+  ];
+
+  if (isTempFallback && results.missingThermoPropellants && results.missingThermoPropellants.length > 0) {
+    lines.push(`# ${L.tempFallbackPropsLabel}: ${results.missingThermoPropellants.join(', ')}`);
+  }
+  if (results.summary.T0_nominal_K !== undefined) {
+    lines.push(`# ${L.t0NominalLabel}: ${roundNum(results.summary.T0_nominal_K, 2)} K`);
+  }
+  if (results.thermochemistrySummary && results.thermochemistrySummary.length > 0) {
+    const desc = results.thermochemistrySummary
+      .map(
+        (item) =>
+          `G${item.grainIndex + 1}(${item.propellantName}: ${item.source}${
+            item.deltaHRefJKg !== undefined ? `, dHr=${(item.deltaHRefJKg / 1e6).toFixed(3)} MJ/kg` : ''
+          })`
+      )
+      .join(' ; ');
+    lines.push(`# ${L.grainThermoLabel}: ${desc}`);
+  }
+
+  return lines;
+}
+
+export function buildSimulationCsvString(
+  results: SimulationResults,
+  decimalSeparator: CsvDecimalSeparator = 'dot',
+  lang: Language = 'en'
+): string {
+  const rows = buildGncTimeSeriesRows(results);
+  const meta = buildCsvMetadataLines(results, lang).join('\n');
+  const body = serializeRowsToCsv(rows, decimalSeparator);
+  return body ? `${meta}\n${body}` : meta;
+}
+
 export function exportSimulationCsv(
   results: SimulationResults,
   filename: string,
-  decimalSeparator: CsvDecimalSeparator = 'dot'
+  decimalSeparator: CsvDecimalSeparator = 'dot',
+  lang: Language = 'en'
 ): void {
-  const rows = buildGncTimeSeriesRows(results);
-  const csv = serializeRowsToCsv(rows, decimalSeparator);
+  const csv = buildSimulationCsvString(results, decimalSeparator, lang);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   triggerBlobDownload(blob, `${sanitizeExportName(filename)}.csv`);
 }

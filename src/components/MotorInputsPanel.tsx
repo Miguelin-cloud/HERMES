@@ -20,8 +20,11 @@ import {
   MotorInput,
   MotorMaterialId,
   NozzleInput,
+  SimulationMode,
   SimulationResults,
+  TemperatureMode,
 } from '../lib/types';
+import { MotorThermochemistryCoverage } from '../lib/thermochemistry';
 import {
   getDefaultGrainParamsForShape,
   getGeometryErrorMessage,
@@ -273,6 +276,13 @@ interface MotorInputsPanelProps {
   onOpenPadmInfo: () => void;
   onOpenPropellantModal: (grainId: string | null) => void;
   onOpenCustomGrainModal: (grainId: string | null, startNew?: boolean) => void;
+  simulationMode?: SimulationMode;
+  setSimulationMode?: React.Dispatch<React.SetStateAction<SimulationMode>>;
+  temperatureMode?: TemperatureMode;
+  setTemperatureMode?: React.Dispatch<React.SetStateAction<TemperatureMode>>;
+  thermoCoverage?: MotorThermochemistryCoverage;
+  coupledPadPatmMPa?: number;
+  onOpenMissionControl?: () => void;
 }
 
 export const MotorInputsPanel: React.FC<MotorInputsPanelProps> = ({
@@ -301,6 +311,13 @@ export const MotorInputsPanel: React.FC<MotorInputsPanelProps> = ({
   onOpenPadmInfo,
   onOpenPropellantModal,
   onOpenCustomGrainModal,
+  simulationMode = 'static',
+  setSimulationMode,
+  temperatureMode = 'constant',
+  setTemperatureMode,
+  thermoCoverage,
+  coupledPadPatmMPa,
+  onOpenMissionControl,
 }) => {
   const { totalGrainsLengthMm: totalGrainsLength, maxGrainD0Mm: maxGrainD0, hasRadialClearanceError } = motorValidation;
   const totalPropellantMass = totalPropellantMassKg.toFixed(3);
@@ -384,16 +401,164 @@ export const MotorInputsPanel: React.FC<MotorInputsPanelProps> = ({
               inputWidth="w-[58px] sm:w-[68px]"
               error={motorValidation.isDtInvalid ? '> 0 s' : null}
             />
-            <NumberInput
-              label={t.p_amb}
-              step="0.001"
-              decimals={3}
-              value={motor.Pamb}
-              onChange={(v) => setMotor({ ...motor, Pamb: v })}
-              tooltip={t.pamb_desc}
-              inputWidth="w-[58px] sm:w-[68px]"
-              error={motorValidation.isPambInvalid ? '> 0 MPa' : null}
-            />
+            {simulationMode === 'coupled' ? (
+              <div
+                className="flex flex-col justify-center w-full min-w-0 border-b border-primary/40 bg-primary/8 pb-1 mb-1 px-1.5 py-0.5 rounded-sm"
+                title={t.sim_mode_coupled_desc}
+              >
+                <div className="flex items-center justify-between gap-1.5 w-full">
+                  <span className="text-[10px] sm:text-[11px] font-medium text-foreground leading-tight">
+                    {t.p_amb} [MPa]
+                  </span>
+                  <span className="text-[10px] font-mono font-semibold text-primary whitespace-nowrap tabular-nums">
+                    {(coupledPadPatmMPa ?? motor.Pamb).toFixed(4)} → h(t)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-1 mt-0.5">
+                  <span className="text-[9px] font-mono text-muted-foreground truncate">
+                    {t.sim_mode_coupled_badge}
+                  </span>
+                  {onOpenMissionControl && (
+                    <button
+                      type="button"
+                      onClick={onOpenMissionControl}
+                      className="text-[9px] font-mono font-semibold text-primary hover:underline cursor-pointer shrink-0"
+                    >
+                      Mission Control ↗
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <NumberInput
+                label={`${t.p_amb} [MPa]`}
+                step="0.001"
+                decimals={3}
+                value={motor.Pamb}
+                onChange={(v) => setMotor({ ...motor, Pamb: v })}
+                tooltip={t.pamb_desc}
+                inputWidth="w-[58px] sm:w-[68px]"
+                error={motorValidation.isPambInvalid ? '> 0 MPa' : null}
+              />
+            )}
+            {(setSimulationMode || setTemperatureMode) && (
+              <div className="col-span-2 mt-1 pt-2 border-t border-border/60 space-y-1.5 px-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t.opt_models_title || 'Optional Physics Models'}
+                  </span>
+                </div>
+
+                <div className="rounded-md border border-border/70 bg-muted/25 divide-y divide-border/60">
+                  {setSimulationMode && (
+                    <div className="p-2 flex flex-col gap-1" title={simulationMode === 'coupled' ? t.sim_mode_coupled_desc : t.sim_mode_static_desc}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-foreground truncate">
+                          {t.opt_model_patm || 'Variable Ambient Pressure Patm(h)'}
+                        </span>
+                        <div className="flex items-center bg-muted/80 border border-border rounded p-0.5 gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setSimulationMode('static')}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                              simulationMode === 'static'
+                                ? 'bg-card text-foreground shadow-2xs'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {t.opt_btn_deactivate || 'Off'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSimulationMode('coupled')}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                              simulationMode === 'coupled'
+                                ? 'bg-primary text-primary-foreground shadow-2xs'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {simulationMode === 'coupled' ? (t.opt_btn_active || 'Active') : (t.opt_btn_activate || 'Activate')}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono text-muted-foreground tabular-nums">
+                        <span className="truncate">
+                          {simulationMode === 'coupled'
+                            ? `● ${t.sim_mode_coupled_badge} · ${(coupledPadPatmMPa ?? motor.Pamb).toFixed(4)} MPa → h(t)`
+                            : t.sim_mode_static_desc}
+                        </span>
+                        {simulationMode === 'coupled' && onOpenMissionControl && (
+                          <button
+                            type="button"
+                            onClick={onOpenMissionControl}
+                            className="text-primary hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                          >
+                            Mission Control ↗
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {setTemperatureMode && (
+                    <div className="p-2 flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-foreground truncate">
+                          {t.opt_model_temp || 'Variable Chamber Temp T₀(t)'}
+                        </span>
+                        <div className="flex items-center bg-muted/80 border border-border rounded p-0.5 gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setTemperatureMode('constant')}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                              temperatureMode === 'constant'
+                                ? 'bg-card text-foreground shadow-2xs'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {t.opt_btn_deactivate || 'Off'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTemperatureMode('variable')}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                              temperatureMode === 'variable'
+                                ? 'bg-primary text-primary-foreground shadow-2xs'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {temperatureMode === 'variable' ? (t.opt_btn_active || 'Active') : (t.opt_btn_activate || 'Activate')}
+                          </button>
+                        </div>
+                      </div>
+
+                      {temperatureMode === 'constant' ? (
+                        <span className="text-[9.5px] font-mono text-muted-foreground truncate">
+                          {t.opt_model_temp_const_desc || 'Classic constant flame temperature (T₀ · ηc)'}
+                        </span>
+                      ) : thermoCoverage && !thermoCoverage.isComplete ? (
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[9.5px] font-mono text-amber-600 dark:text-amber-400 leading-snug">
+                          <span>
+                            ▲ {(t.opt_model_temp_fallback_warn || 'No composition data for {props} — classic constant T₀ will be used.').replace('{props}', thermoCoverage.missingPropellants.join(', '))}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenPropellantModal(null)}
+                            className="text-primary hover:underline cursor-pointer shrink-0 whitespace-nowrap font-semibold"
+                          >
+                            {t.opt_model_open_propellants || 'Edit Propellants ↗'}
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[9.5px] font-mono text-emerald-600 dark:text-emerald-400 tabular-nums truncate">
+                          ● {t.opt_model_temp_var_active || 'Kirchhoff energy balance active'} ({thermoCoverage?.verifiedCount ?? grains.length}/{thermoCoverage?.totalCount ?? grains.length})
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 

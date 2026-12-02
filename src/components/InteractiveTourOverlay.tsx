@@ -31,7 +31,7 @@ export interface TourStep {
   bulletPoints?: string[];
   tab?: string; // Tab to switch to if needed
   requiresResults?: boolean;
-  analysisSubTab?: 'areas' | 'kn' | 'burn_rate' | 'mass_flow';
+  analysisSubTab?: 'areas' | 'kn' | 'burn_rate' | 'mass_flow' | 'temperature';
   smartSearchStep?: 0 | 1 | 2 | 3;
   openModal?: 'propellant';
   openModalTab?: 'catalog' | 'editor';

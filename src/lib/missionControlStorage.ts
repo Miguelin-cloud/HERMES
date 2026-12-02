@@ -1,4 +1,4 @@
-import { RecoveryMode } from './apogee';
+import { RecoveryMode, getAtmosphericPressurePa } from './apogee';
 
 export const MC_STORAGE_KEY = 'hermes_mc_params';
 export const MC_DRAFT_STORAGE_KEY = 'hermes_mc_draft_params';
@@ -7,13 +7,19 @@ export const MC_EXP_STORAGE_KEY = 'hermes_mc_exp_data';
 export const HERMES_MC_IMPORTED_EVENT = 'hermes-mc-imported';
 
 export type ExpDataType = 'time_thrust' | 'time_pressure' | 'time_both' | 'time_p_time_f';
+export type PadPressureUnit = 'hPa' | 'Pa' | 'kPa' | 'MPa' | 'bar' | 'atm';
+export type RailAzimuth = number; // Compass bearing in degrees [0, 360): 0° = N, 90° = E, 180° = S, 270° = W
 
 export interface MissionControlFlightParams {
   emptyRocketMass: number;
   rocketDiameter: number;
   launchAltitude: number;
   launchTemp: number;
+  useCustomLaunchPressure: boolean;
+  launchPressureHpa: number;
+  padPressureUnit?: PadPressureUnit;
   flightPathAngle: number;
+  railAzimuth: RailAzimuth;
   railLengthM: number;
   windSpeedMs: number;
   recoveryMode: RecoveryMode;
@@ -54,7 +60,11 @@ export const DEFAULT_MC_FLIGHT_PARAMS: MissionControlFlightParams = {
   rocketDiameter: 80,
   launchAltitude: 169,
   launchTemp: 28,
+  useCustomLaunchPressure: false,
+  launchPressureHpa: 993.11,
+  padPressureUnit: 'hPa',
   flightPathAngle: 90,
+  railAzimuth: 0,
   railLengthM: 2.0,
   windSpeedMs: 0,
   recoveryMode: 'single',
@@ -64,6 +74,81 @@ export const DEFAULT_MC_FLIGHT_PARAMS: MissionControlFlightParams = {
   drogueCd: 1.5,
   mainDeployAltM: 300,
 };
+
+export function parsePadPressureUnit(raw: unknown): PadPressureUnit {
+  if (raw === 'Pa' || raw === 'hPa' || raw === 'kPa' || raw === 'MPa' || raw === 'bar' || raw === 'atm') {
+    return raw;
+  }
+  return 'hPa';
+}
+
+export function hpaToPressureUnit(hpa: number, unit: PadPressureUnit): number {
+  switch (unit) {
+    case 'Pa':
+      return hpa * 100;
+    case 'kPa':
+      return hpa / 10;
+    case 'MPa':
+      return hpa / 10000;
+    case 'bar':
+      return hpa / 1000;
+    case 'atm':
+      return hpa / 1013.25;
+    case 'hPa':
+    default:
+      return hpa;
+  }
+}
+
+export function pressureUnitToHpa(val: number, unit: PadPressureUnit): number {
+  switch (unit) {
+    case 'Pa':
+      return val / 100;
+    case 'kPa':
+      return val * 10;
+    case 'MPa':
+      return val * 10000;
+    case 'bar':
+      return val * 1000;
+    case 'atm':
+      return val * 1013.25;
+    case 'hPa':
+    default:
+      return val;
+  }
+}
+
+export function formatPressureInUnit(hpa: number, unit: PadPressureUnit): string {
+  const v = hpaToPressureUnit(hpa, unit);
+  switch (unit) {
+    case 'Pa':
+      return String(Math.round(v));
+    case 'hPa':
+      return Number(v.toFixed(2)).toString();
+    case 'kPa':
+      return Number(v.toFixed(3)).toString();
+    case 'MPa':
+      return Number(v.toFixed(5)).toString();
+    case 'bar':
+      return Number(v.toFixed(4)).toString();
+    case 'atm':
+      return Number(v.toFixed(4)).toString();
+    default:
+      return Number(v.toFixed(2)).toString();
+  }
+}
+
+export function getEffectiveLaunchPressurePa(params: Pick<MissionControlFlightParams, 'useCustomLaunchPressure' | 'launchPressureHpa'>): number | undefined {
+  if (
+    params.useCustomLaunchPressure &&
+    typeof params.launchPressureHpa === 'number' &&
+    Number.isFinite(params.launchPressureHpa) &&
+    params.launchPressureHpa > 50
+  ) {
+    return params.launchPressureHpa * 100;
+  }
+  return undefined;
+}
 
 export const DEFAULT_MC_AERO_DATA: MissionControlAeroData = {
   useAeroData: false,
@@ -83,8 +168,38 @@ export function parseRecoveryMode(raw: unknown): RecoveryMode {
   return 'single';
 }
 
+export function parseRailAzimuth(raw: unknown): RailAzimuth {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const mod = ((raw % 360) + 360) % 360;
+    return Number(mod.toFixed(2));
+  }
+  if (raw === 'N' || raw === 'auto') return 0;
+  if (raw === 'E') return 90;
+  if (raw === 'S') return 180;
+  if (raw === 'W') return 270;
+  if (typeof raw === 'string') {
+    const parsed = parseFloat(raw);
+    if (Number.isFinite(parsed)) {
+      return Number((((parsed % 360) + 360) % 360).toFixed(2));
+    }
+  }
+  return 0;
+}
+
+export function azimuthDegToCardinal(deg: number, westLabel = 'W'): string {
+  const norm = ((deg % 360) + 360) % 360;
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', `S${westLabel}`, westLabel, `N${westLabel}`];
+  const idx = Math.round(norm / 45) % 8;
+  return dirs[idx];
+}
+
 export function normalizeMcFlightParams(raw: any): MissionControlFlightParams {
   const p = raw && typeof raw === 'object' ? raw : {};
+  const launchAltitude =
+    typeof p.launchAltitude === 'number' && Number.isFinite(p.launchAltitude)
+      ? p.launchAltitude
+      : DEFAULT_MC_FLIGHT_PARAMS.launchAltitude;
+  const isaPadHpa = Number((getAtmosphericPressurePa(launchAltitude) / 100).toFixed(2));
   return {
     emptyRocketMass:
       typeof p.emptyRocketMass === 'number' && Number.isFinite(p.emptyRocketMass)
@@ -94,18 +209,22 @@ export function normalizeMcFlightParams(raw: any): MissionControlFlightParams {
       typeof p.rocketDiameter === 'number' && Number.isFinite(p.rocketDiameter)
         ? Math.max(1, p.rocketDiameter)
         : DEFAULT_MC_FLIGHT_PARAMS.rocketDiameter,
-    launchAltitude:
-      typeof p.launchAltitude === 'number' && Number.isFinite(p.launchAltitude)
-        ? p.launchAltitude
-        : DEFAULT_MC_FLIGHT_PARAMS.launchAltitude,
+    launchAltitude,
     launchTemp:
       typeof p.launchTemp === 'number' && Number.isFinite(p.launchTemp)
         ? p.launchTemp
         : DEFAULT_MC_FLIGHT_PARAMS.launchTemp,
+    useCustomLaunchPressure: Boolean(p.useCustomLaunchPressure),
+    launchPressureHpa:
+      typeof p.launchPressureHpa === 'number' && Number.isFinite(p.launchPressureHpa)
+        ? Math.max(250, Math.min(1150, p.launchPressureHpa))
+        : isaPadHpa,
+    padPressureUnit: parsePadPressureUnit(p.padPressureUnit),
     flightPathAngle:
       typeof p.flightPathAngle === 'number' && Number.isFinite(p.flightPathAngle)
         ? Math.max(0, Math.min(90, p.flightPathAngle))
         : DEFAULT_MC_FLIGHT_PARAMS.flightPathAngle,
+    railAzimuth: parseRailAzimuth(p.railAzimuth),
     railLengthM:
       typeof p.railLengthM === 'number' && Number.isFinite(p.railLengthM)
         ? Math.max(0.2, p.railLengthM)

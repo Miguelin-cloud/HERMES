@@ -44,6 +44,9 @@ export interface StudySeries {
   propellantSummary?: string;
   nozzleSummary?: string;
   chamberSummary?: string;
+  simulationMode?: 'static' | 'coupled';
+  temperatureMode?: 'constant' | 'variable';
+  maxApogeeM?: number;
   addedAt: number;
 }
 

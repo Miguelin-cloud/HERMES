@@ -1,13 +1,16 @@
 import {
   BoltGradeId,
   BoltMetricId,
+  CoupledFlightInputs,
   GrainInput,
   GrainShapeId,
   MotorInput,
   MotorMaterialId,
   NozzleInput,
   SimulationInputs,
+  SimulationMode,
   SimulationResults,
+  TemperatureMode,
   CustomPropellant,
   DEFAULT_PROPELLANTS,
 } from './types';
@@ -165,6 +168,11 @@ export interface SmartSearchConfig {
   rocketDryMassKg?: number;   // Rocket dry mass in kg
   targetImpulseVal?: number;
   customPropellants?: CustomPropellant[];
+
+  // Optional Physics Models (Patm(h) flight coupling & variable T0(t))
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
+  flightCoupling?: CoupledFlightInputs;
 
   // Cancellation support
   shouldStop?: () => boolean;
@@ -789,6 +797,11 @@ function evaluateGeometry(
     nozzle: simNozzle,
     customPropellants: customProps,
     geometryQuality: 'fast',
+    ...(config.simulationMode ? { simulationMode: config.simulationMode } : {}),
+    ...(config.temperatureMode ? { temperatureMode: config.temperatureMode } : {}),
+    ...(config.simulationMode === 'coupled' && config.flightCoupling
+      ? { flightCoupling: config.flightCoupling }
+      : {}),
   };
 
   // 3. Execute original simulator
@@ -992,6 +1005,11 @@ function buildFullCandidateResult(
     nozzle: simNozzle,
     customPropellants: customProps,
     geometryQuality: 'high',
+    ...(config.simulationMode ? { simulationMode: config.simulationMode } : {}),
+    ...(config.temperatureMode ? { temperatureMode: config.temperatureMode } : {}),
+    ...(config.simulationMode === 'coupled' && config.flightCoupling
+      ? { flightCoupling: config.flightCoupling }
+      : {}),
   };
 
   const simResult = runSimulation(simInputs);

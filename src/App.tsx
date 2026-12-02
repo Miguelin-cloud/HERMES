@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useState, useMemo, useEffect, useRef } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
-import { CustomGrainShape, SimulationResults } from './lib/types';
+import { CoupledFlightInputs, CustomGrainShape, DEFAULT_PROPELLANTS, SimulationMode, SimulationResults, TemperatureMode } from './lib/types';
 import {
   calculateMotorStructure,
   calculateTotalPropellantMassKg,
@@ -9,7 +9,8 @@ import {
   validateMotorInputs,
 } from './lib/motorStructure';
 import { runSimulation } from './lib/simulator';
-import { ApogeeResult, calculateApogee } from './lib/apogee';
+import { checkMotorThermochemistryCoverage } from './lib/thermochemistry';
+import { ApogeeResult, calculateApogee, computeStandardAtmosphere } from './lib/apogee';
 import {
   AlertTriangle,
   Package,
@@ -54,6 +55,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   HERMES_MC_IMPORTED_EVENT,
   applyImportedMissionControlSnapshot,
+  getEffectiveLaunchPressurePa,
   loadMissionControlAero,
   parseAeroDataRaw,
 } from './lib/missionControlStorage';
@@ -142,6 +144,10 @@ export default function App() {
     handleSavePropellants: persistPropellants,
     customGrainShapes,
     handleSaveCustomGrains: persistCustomGrains,
+    simulationMode,
+    setSimulationMode,
+    temperatureMode,
+    setTemperatureMode,
   } = useSimulationStorage();
 
   const [showSplash, setShowSplash] = useState(true);
@@ -263,6 +269,11 @@ export default function App() {
     [motor, grains, nozzle, motorStruct, customPropellants]
   );
 
+  const thermoCoverage = useMemo(
+    () => checkMotorThermochemistryCoverage(grains, [...DEFAULT_PROPELLANTS, ...customPropellants]),
+    [grains, customPropellants]
+  );
+
   const isOverpressure = Boolean(
     results && motorStruct.maxAdmissiblePressureMPa > 0 && results.summary.Pmax_MPa > motorStruct.maxAdmissiblePressureMPa
   );
@@ -298,6 +309,7 @@ export default function App() {
     if (missionControlManagedRef.current && (!isStaleVsSaved || activeTab === 'mission_control')) return;
 
     const totalDryMass = mcSaved.emptyRocketMass + motorStruct.motorMassKg;
+    const launchPressurePa = getEffectiveLaunchPressurePa(mcSaved);
     const baseline = calculateApogee(
       results.t,
       results.E_N,
@@ -318,6 +330,7 @@ export default function App() {
         drogueDiameterM: mcSaved.drogueDiameterM,
         drogueCd: mcSaved.drogueCd,
         mainDeployAltM: mcSaved.mainDeployAltM,
+        launchPressurePa,
       }
     );
     setSimApogee(baseline);
@@ -331,6 +344,73 @@ export default function App() {
     }
   }, [results, motorStruct.motorMassKg, motorStruct.outerDiameterMm, activeTab, mcSyncVersion]);
 
+  const coupledPadPatmMPa = useMemo(() => {
+    const mcSaved = loadSavedMissionControlParams();
+    const launchPressurePa = getEffectiveLaunchPressurePa(mcSaved);
+    return (
+      computeStandardAtmosphere(
+        mcSaved.launchAltitude,
+        mcSaved.launchTemp,
+        mcSaved.launchAltitude,
+        launchPressurePa
+      ).pressurePa / 1e6
+    );
+  }, [mcSyncVersion, activeTab]);
+
+  const buildCoupledFlightInputs = useCallback(
+    (mcMassKg: number = motorStruct.motorMassKg, mcDiameterMm: number = motorStruct.outerDiameterMm): CoupledFlightInputs => {
+      const mcSaved = loadSavedMissionControlParams();
+      const mcAero = loadMissionControlAero();
+      const aeroParsed = parseAeroDataRaw(mcAero.useAeroData, mcAero.aeroDataRaw);
+      return {
+        dryRocketMassKg: Math.max(0.05, (mcSaved.emptyRocketMass || 0) + mcMassKg),
+        rocketDiameterM: Math.max(0.02, (mcSaved.rocketDiameter || mcDiameterMm) / 1000),
+        launchAltitudeM: mcSaved.launchAltitude,
+        launchTempC: mcSaved.launchTemp,
+        launchPressurePa: getEffectiveLaunchPressurePa(mcSaved),
+        flightPathAngleDeg: mcSaved.flightPathAngle,
+        railLengthM: mcSaved.railLengthM,
+        windSpeedMs: mcSaved.windSpeedMs,
+        machRef: aeroParsed?.mach,
+        cdRef: aeroParsed?.cd,
+      };
+    },
+    [motorStruct.motorMassKg, motorStruct.outerDiameterMm]
+  );
+
+  const handleMissionControlParamsApplied = useCallback(() => {
+    setMcSyncVersion((v) => v + 1);
+    if (simulationMode !== 'coupled' || !results) return;
+    const liveValidation = validateMotorInputs(motor, grains, nozzle, motorStruct, customPropellants);
+    if (liveValidation.hasBlockingError) return;
+    try {
+      const res = runSimulation({
+        motor,
+        nozzle,
+        grains,
+        customPropellants,
+        customGrainShapes,
+        simulationMode: 'coupled',
+        temperatureMode,
+        flightCoupling: buildCoupledFlightInputs(motorStruct.motorMassKg, motorStruct.outerDiameterMm),
+      });
+      setResults(res);
+    } catch (err) {
+      console.error(err);
+    }
+  }, [
+    simulationMode,
+    temperatureMode,
+    results,
+    motor,
+    grains,
+    nozzle,
+    motorStruct,
+    customPropellants,
+    customGrainShapes,
+    buildCoupledFlightInputs,
+  ]);
+
   const t = translations[lang];
 
   const simulate = () => {
@@ -341,7 +421,20 @@ export default function App() {
     }
     try {
       setSimulationError(null);
-      const res = runSimulation({ motor, nozzle, grains, customPropellants, customGrainShapes });
+      const flightCoupling =
+        simulationMode === 'coupled'
+          ? buildCoupledFlightInputs(motorStruct.motorMassKg, motorStruct.outerDiameterMm)
+          : undefined;
+      const res = runSimulation({
+        motor,
+        nozzle,
+        grains,
+        customPropellants,
+        customGrainShapes,
+        simulationMode,
+        temperatureMode,
+        flightCoupling,
+      });
       setResults(res);
       setActiveTab('results');
       const overpressure = Boolean(
@@ -359,25 +452,41 @@ export default function App() {
     }
   };
 
-  const handleApplySmartSearchConfiguration = (newMotor: any, newNozzle: any, newGrains: any[]) => {
+  const handleApplySmartSearchConfiguration = (
+    newMotor: any,
+    newNozzle: any,
+    newGrains: any[],
+    appliedSimMode?: SimulationMode,
+    appliedTempMode?: TemperatureMode
+  ) => {
     const mergedMotor = normalizeMotorWithStructure({
       ...motor,
       ...newMotor,
     });
+    const effSimMode = appliedSimMode ?? simulationMode;
+    const effTempMode = appliedTempMode ?? temperatureMode;
     setMotor(mergedMotor);
     setNozzle(newNozzle);
     setGrains(newGrains);
+    if (appliedSimMode) setSimulationMode(appliedSimMode);
+    if (appliedTempMode) setTemperatureMode(appliedTempMode);
     trackEvent('smart_search_applied');
     try {
+      const appliedStruct = calculateMotorStructure(mergedMotor);
       const res = runSimulation({
         motor: mergedMotor,
         nozzle: newNozzle,
         grains: newGrains,
         customPropellants,
         customGrainShapes,
+        simulationMode: effSimMode,
+        temperatureMode: effTempMode,
+        flightCoupling:
+          effSimMode === 'coupled'
+            ? buildCoupledFlightInputs(appliedStruct.motorMassKg, appliedStruct.outerDiameterMm)
+            : undefined,
       });
       setResults(res);
-      const appliedStruct = calculateMotorStructure(mergedMotor);
       const overpressure = Boolean(
         appliedStruct.maxAdmissiblePressureMPa > 0 && res.summary.Pmax_MPa > appliedStruct.maxAdmissiblePressureMPa
       );
@@ -404,7 +513,18 @@ export default function App() {
       setNozzle(newNozzle);
       setGrains(newGrains);
       try {
-        setResults(runSimulation({ motor: newMotor, nozzle: newNozzle, grains: newGrains, customPropellants }));
+        const s = calculateMotorStructure(newMotor);
+        setResults(
+          runSimulation({
+            motor: newMotor,
+            nozzle: newNozzle,
+            grains: newGrains,
+            customPropellants,
+            simulationMode,
+            temperatureMode,
+            flightCoupling: simulationMode === 'coupled' ? buildCoupledFlightInputs(s.motorMassKg, s.outerDiameterMm) : undefined,
+          })
+        );
       } catch {}
     } else if (type === 'star_k') {
       const newMotor = normalizeMotorWithStructure({ ...motor, Dc: 75.0, Lc: 360, Gstar: 2.2, kv: 0, etac: 0.92, paso_de_tiempo: 0.0005, Pamb: 0.101325 });
@@ -416,7 +536,18 @@ export default function App() {
       setNozzle(newNozzle);
       setGrains(newGrains);
       try {
-        setResults(runSimulation({ motor: newMotor, nozzle: newNozzle, grains: newGrains, customPropellants }));
+        const s = calculateMotorStructure(newMotor);
+        setResults(
+          runSimulation({
+            motor: newMotor,
+            nozzle: newNozzle,
+            grains: newGrains,
+            customPropellants,
+            simulationMode,
+            temperatureMode,
+            flightCoupling: simulationMode === 'coupled' ? buildCoupledFlightInputs(s.motorMassKg, s.outerDiameterMm) : undefined,
+          })
+        );
       } catch {}
     } else if (type === 'apcp_l') {
       const newMotor = normalizeMotorWithStructure({ ...motor, Dc: 98.0, Lc: 650, Gstar: 2.5, kv: 0, etac: 0.95, paso_de_tiempo: 0.0005, Pamb: 0.101325 });
@@ -428,7 +559,18 @@ export default function App() {
       setNozzle(newNozzle);
       setGrains(newGrains);
       try {
-        setResults(runSimulation({ motor: newMotor, nozzle: newNozzle, grains: newGrains, customPropellants }));
+        const s = calculateMotorStructure(newMotor);
+        setResults(
+          runSimulation({
+            motor: newMotor,
+            nozzle: newNozzle,
+            grains: newGrains,
+            customPropellants,
+            simulationMode,
+            temperatureMode,
+            flightCoupling: simulationMode === 'coupled' ? buildCoupledFlightInputs(s.motorMassKg, s.outerDiameterMm) : undefined,
+          })
+        );
       } catch {}
     } else if (type === 'nozzle_opt') {
       setNozzle((prev) => ({ ...prev, Dt0: 17.5, Ds: 38.0, alpha: 14, e: 0 }));
@@ -443,7 +585,7 @@ export default function App() {
       setNozzle,
       runSim: simulate,
     });
-  }, [guideLang, customPropellants, motor, nozzle, grains]);
+  }, [guideLang, customPropellants, motor, nozzle, grains, simulationMode, temperatureMode]);
 
   const handleStartTour = (tourId: string, selectedLang?: Language) => {
     const targetLang = selectedLang || guideLang;
@@ -487,6 +629,11 @@ export default function App() {
     if (payload.motor) setMotor(effectiveMotor);
     if (payload.nozzle) setNozzle(effectiveNozzle);
     if (payload.grains) setGrains(effectiveGrains);
+    if (payload.simulationMode) setSimulationMode(payload.simulationMode);
+    if (payload.temperatureMode) setTemperatureMode(payload.temperatureMode);
+
+    const effSimMode = payload.simulationMode ?? simulationMode;
+    const effTempMode = payload.temperatureMode ?? temperatureMode;
 
     if (payload.missionControl) {
       missionControlManagedRef.current = false;
@@ -496,12 +643,19 @@ export default function App() {
     if (payload.motor || payload.nozzle || payload.grains) {
       try {
         setSimulationError(null);
+        const effStruct = calculateMotorStructure(effectiveMotor);
         const res = runSimulation({
           motor: effectiveMotor,
           nozzle: effectiveNozzle,
           grains: effectiveGrains,
           customPropellants: effectiveProps,
           customGrainShapes: effectiveCustomGrains,
+          simulationMode: effSimMode,
+          temperatureMode: effTempMode,
+          flightCoupling:
+            effSimMode === 'coupled'
+              ? buildCoupledFlightInputs(effStruct.motorMassKg, effStruct.outerDiameterMm)
+              : undefined,
         });
         setResults(res);
       } catch (err) {
@@ -531,12 +685,19 @@ export default function App() {
     setMotor(normalizedMotor);
     setNozzle(entry.nozzle);
     setGrains(resolvedCustomGrains.remappedGrains);
+    if (entry.simulationMode) setSimulationMode(entry.simulationMode);
+    if (entry.temperatureMode) setTemperatureMode(entry.temperatureMode);
+
+    const effSimMode = entry.simulationMode ?? simulationMode;
+    const effTempMode = entry.temperatureMode ?? temperatureMode;
+
     if (entry.missionControl) {
       missionControlManagedRef.current = false;
       applyImportedMissionControlSnapshot(entry.missionControl);
     }
     try {
       setSimulationError(null);
+      const normStruct = calculateMotorStructure(normalizedMotor);
       const res = runSimulation({
         motor: normalizedMotor,
         nozzle: entry.nozzle,
@@ -546,6 +707,12 @@ export default function App() {
           resolvedCustomGrains.addedNames.length > 0
             ? resolvedCustomGrains.nextCustomGrains
             : customGrainShapes,
+        simulationMode: effSimMode,
+        temperatureMode: effTempMode,
+        flightCoupling:
+          effSimMode === 'coupled'
+            ? buildCoupledFlightInputs(normStruct.motorMassKg, normStruct.outerDiameterMm)
+            : undefined,
       });
       setResults(res);
     } catch {
@@ -817,6 +984,13 @@ export default function App() {
                 setStartCustomGrainNew(Boolean(startNew));
                 setShowCustomGrainModal(true);
               }}
+              simulationMode={simulationMode}
+              setSimulationMode={setSimulationMode}
+              temperatureMode={temperatureMode}
+              setTemperatureMode={setTemperatureMode}
+              thermoCoverage={thermoCoverage}
+              coupledPadPatmMPa={coupledPadPatmMPa}
+              onOpenMissionControl={() => setActiveTab('mission_control')}
             />
           </TabsContent>
 
@@ -877,7 +1051,7 @@ export default function App() {
                         lang={lang}
                         avgChamberPressureMPa={
                           results?.summary.Pmed_MPa
-                            ? results.summary.Pmed_MPa + (motor.Pamb || 0.101325)
+                            ? results.summary.Pmed_MPa + (results.Patm_MPa?.[0] ?? motor.Pamb ?? 0.101325)
                             : undefined
                         }
                         propellantType={results?.propellantType || 1}
@@ -901,6 +1075,7 @@ export default function App() {
                 setSimApogee(sim);
                 setExpApogee(exp);
               }}
+              onParamsApplied={handleMissionControlParamsApplied}
               nozzleParams={nozzle}
               motorMassKg={motorStruct.motorMassKg}
               propellantMassKg={totalPropellantMassKg}
@@ -915,6 +1090,10 @@ export default function App() {
                 initialNozzle={nozzle}
                 initialGrains={grains}
                 customPropellants={customPropellants}
+                simulationMode={simulationMode}
+                temperatureMode={temperatureMode}
+                coupledPadPatmMPa={coupledPadPatmMPa}
+                buildCoupledFlightInputs={buildCoupledFlightInputs}
                 lang={lang}
                 theme={theme}
                 themeColors={themeConfig.colors}
@@ -1027,6 +1206,8 @@ export default function App() {
           motorStruct={motorStruct}
           simToDelete={simToDelete}
           setSimToDelete={setSimToDelete}
+          simulationMode={simulationMode}
+          temperatureMode={temperatureMode}
         />
 
         <HermesShareModals
@@ -1039,6 +1220,8 @@ export default function App() {
           grains={grains}
           customPropellants={customPropellants}
           customGrainShapes={customGrainShapes}
+          simulationMode={simulationMode}
+          temperatureMode={temperatureMode}
           motorClassHint={results?.summary.motorClass}
           onApplyImportedWorkspace={handleApplyHermesWorkspace}
           onSaveImportedToLibrary={(entry) => setSavedSimulations((prev) => [...prev, entry])}

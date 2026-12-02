@@ -25,6 +25,9 @@ export interface ApogeeOptions {
   drogueDiameterM?: number;
   drogueCd?: number;
   mainDeployAltM?: number;
+  launchPressurePa?: number;
+  summaryOnly?: boolean;
+  traceDtS?: number;
 }
 
 export interface ApogeeResult {
@@ -64,6 +67,7 @@ export interface ApogeeResult {
   drogueDeployTime?: number;
   mainDeployTime?: number;
   mainDeployAltM?: number;
+  trace?: { t: number; h: number }[];
 }
 
 // Minimal Mach-Cd reference data (used when user has not uploaded a custom Mach vs Cd curve)
@@ -126,7 +130,8 @@ function computeIsaLayerState(altGeometricM: number): { T_isa: number; P_isa: nu
 export function computeStandardAtmosphere(
   altGeometricM: number,
   launchTempC?: number,
-  launchAltM: number = 0
+  launchAltM: number = 0,
+  launchPressurePa?: number
 ): StandardAtmospherePoint {
   const { T_isa, P_isa, H_geop } = computeIsaLayerState(altGeometricM);
 
@@ -140,11 +145,24 @@ export function computeStandardAtmosphere(
     tempK = Math.max(150, T_isa + deltaT_pad * blend);
   }
 
-  const rho = Math.max(0, P_isa / (ISA_R_AIR * tempK));
+  let pressurePa = P_isa;
+  if (
+    launchPressurePa !== undefined &&
+    Number.isFinite(launchPressurePa) &&
+    launchPressurePa > 0
+  ) {
+    const { P_isa: P_isa_pad } = computeIsaLayerState(launchAltM);
+    if (P_isa_pad > 1) {
+      const pressureScale = Math.max(0.5, Math.min(1.5, launchPressurePa / P_isa_pad));
+      pressurePa = Math.max(0, P_isa * pressureScale);
+    }
+  }
+
+  const rho = Math.max(0, pressurePa / (ISA_R_AIR * tempK));
   const speedOfSound = Math.max(1, Math.sqrt(ISA_GAMMA * ISA_R_AIR * tempK));
   return {
     tempK,
-    pressurePa: P_isa,
+    pressurePa,
     rho,
     speedOfSound,
   };
@@ -230,20 +248,10 @@ export function getTTIThrustCoefficient(
   return Math.max(0, CF);
 }
 
-export function calculateApogee(
-  tt: number[],
-  vec_thrust_N: number[],
-  vec_mass: number[], // m_dry + mgra_total
-  m_dry: number,
-  d_rocket: number = 0.08,
-  h_launch: number = 169,
-  T_celcius: number = 28,
-  mach_ref_raw: number[] = DEFAULT_MACH_REF,
-  cd_ref_raw: number[] = DEFAULT_CD_REF,
-  flight_path_angle_deg: number = 90,
-  options?: ApogeeOptions
-): ApogeeResult {
-  // Sanitize and sort Mach-Cd pairs
+export function sanitizeMachCdPairs(
+  mach_ref_raw?: number[],
+  cd_ref_raw?: number[]
+): { mach_ref: number[]; cd_ref: number[] } {
   let mach_ref = DEFAULT_MACH_REF;
   let cd_ref = DEFAULT_CD_REF;
   if (mach_ref_raw && cd_ref_raw && mach_ref_raw.length > 0 && cd_ref_raw.length > 0) {
@@ -260,30 +268,73 @@ export function calculateApogee(
       cd_ref = pairs.map((p) => p.cd);
     }
   }
+  return { mach_ref, cd_ref };
+}
 
-  const railLengthM = Math.max(0.1, Number(options?.railLengthM ?? 2.0) || 2.0);
-  const windSpeedMs = Number.isFinite(Number(options?.windSpeedMs)) ? Number(options?.windSpeedMs) : 0;
-  const recoveryMode: RecoveryMode = options?.recoveryMode ?? 'single';
-  const chuteDiameterM = Math.max(0.05, Number(options?.chuteDiameterM ?? 1.5) || 1.5);
-  const chuteCd = Math.max(0.1, Number(options?.chuteCd ?? 1.5) || 1.5);
-  const drogueDiameterM = Math.max(0.05, Number(options?.drogueDiameterM ?? 0.45) || 0.45);
-  const drogueCd = Math.max(0.1, Number(options?.drogueCd ?? 1.5) || 1.5);
-  const mainDeployAltM = Math.max(10, Number(options?.mainDeployAltM ?? 300) || 300);
+export interface AscentStepperConfig {
+  dryRocketMassKg: number;
+  rocketDiameterM?: number;
+  launchAltitudeM?: number;
+  launchTempC?: number;
+  launchPressurePa?: number;
+  flightPathAngleDeg?: number;
+  railLengthM?: number;
+  windSpeedMs?: number;
+  machRef?: number[];
+  cdRef?: number[];
+}
 
-  const mainChuteCdA = chuteCd * (Math.PI / 4) * chuteDiameterM * chuteDiameterM;
-  const drogueChuteCdA = drogueCd * (Math.PI / 4) * drogueDiameterM * drogueDiameterM;
-  const minRecommendedRailVel = computeMinSafeRailVelocity(windSpeedMs);
+export interface AscentDerivResult {
+  ax: number;
+  ay: number;
+  mach: number;
+}
 
-  const N = tt.length;
+export interface AscentStepOutcome {
+  prevT: number;
+  prevX: number;
+  prevH: number;
+  prevVy: number;
+  t: number;
+  x: number;
+  h: number;
+  vx: number;
+  vy: number;
+  v: number;
+  totalAccel: number;
+  mach: number;
+  gammaRad: number;
+  onRail: boolean;
+  impactedGround: boolean;
+  impactDescentRateMs?: number;
+  pressurePa: number;
+  atmo: StandardAtmospherePoint;
+}
+
+export function createAscentStepper(config: AscentStepperConfig) {
+  const { mach_ref, cd_ref } = sanitizeMachCdPairs(config.machRef, config.cdRef);
+  const d_rocket = Math.max(0.005, Number(config.rocketDiameterM ?? 0.08) || 0.08);
+  const h_launch = Number.isFinite(Number(config.launchAltitudeM)) ? Number(config.launchAltitudeM) : 169;
+  const T_celcius = Number.isFinite(Number(config.launchTempC)) ? Number(config.launchTempC) : 28;
+  const launchPressurePa =
+    config.launchPressurePa !== undefined &&
+    Number.isFinite(Number(config.launchPressurePa)) &&
+    Number(config.launchPressurePa) > 0
+      ? Number(config.launchPressurePa)
+      : undefined;
+
+  const railLengthM = Math.max(0.1, Number(config.railLengthM ?? 2.0) || 2.0);
+  const windSpeedMs = Number.isFinite(Number(config.windSpeedMs)) ? Number(config.windSpeedMs) : 0;
   const g0 = ISA_G0;
   const R_earth_mean = 6371000;
 
-  // Flight path angle convention: elevation above horizontal (90° = vertical, 87° = 3° tilt, 0° = horizontal)
-  const angle_deg = Math.max(0, Math.min(90, isNaN(flight_path_angle_deg) ? 90 : flight_path_angle_deg));
+  const rawAngle = Number(config.flightPathAngleDeg);
+  const angle_deg = Math.max(0, Math.min(90, isNaN(rawAngle) ? 90 : rawAngle));
   const theta_0 = (angle_deg * Math.PI) / 180;
   const cos_theta_0 = Math.cos(theta_0);
   const sin_theta_0 = Math.sin(theta_0);
   const area_ref = (Math.PI * Math.pow(d_rocket, 2)) / 4;
+  const safeDryMass = Math.max(0.01, Number(config.dryRocketMassKg) || 0.01);
 
   let t = 0;
   let x = 0;
@@ -291,28 +342,6 @@ export function calculateApogee(
   let vx = 0;
   let vy = 0;
   let v = 0;
-  const default_dt = tt.length > 1 ? Math.max(1e-5, tt[1] - tt[0]) : 0.001;
-
-  const hist_t: number[] = [];
-  const hist_x: number[] = [];
-  const hist_h: number[] = [];
-  const hist_v: number[] = [];
-  const hist_vx: number[] = [];
-  const hist_vy: number[] = [];
-  const hist_a: number[] = [];
-  const hist_mach: number[] = [];
-  const hist_pitch: number[] = [];
-  const hist_gamma: number[] = [];
-  const hist_phase: FlightPhaseTag[] = [];
-
-  let idx = 0;
-  let maxApogee = 0;
-  let maxRange = 0;
-  let maxVelocity = 0;
-  let maxAcceleration = 0;
-  let apogeeTime = 0;
-  const burnoutTime = N > 0 ? tt[N - 1] || 0 : 0;
-
   let leftRail = false;
   let clearedRail = false;
   let railExitVelocity = 0;
@@ -320,13 +349,7 @@ export function calculateApogee(
   let railExitAngleOfAttackDeg = 0;
   let railExitAirspeed = 0;
   let maxRailVelocitySeen = 0;
-
-  let apogeeReached = false;
-  let drogueDeployTime: number | undefined = undefined;
-  let mainDeployTime: number | undefined = undefined;
-  let landingTime: number | undefined = undefined;
-  let landingRange: number | undefined = undefined;
-  let descentRateMs: number | undefined = undefined;
+  let hasLiftedOff = false;
 
   const computeRailExitAero = (vRail: number) => {
     const vParallelAir = vRail - windSpeedMs * cos_theta_0;
@@ -339,12 +362,10 @@ export function calculateApogee(
     return { airspeed, aoaDeg };
   };
 
-  const safeDryMass = Math.max(0.01, Number(m_dry) || 0.01);
-
   const computeAtmoAndGravity = (altRelM: number) => {
     const hAbs = h_launch + Math.max(0, altRelM);
     const gLocal = g0 * Math.pow(R_earth_mean / (R_earth_mean + hAbs), 2);
-    const atmo = computeStandardAtmosphere(hAbs, T_celcius, h_launch);
+    const atmo = computeStandardAtmosphere(hAbs, T_celcius, h_launch, launchPressurePa);
     return { gLocal, ...atmo };
   };
 
@@ -355,7 +376,7 @@ export function calculateApogee(
     thrustN: number,
     massKg: number,
     onRail: boolean
-  ) => {
+  ): AscentDerivResult => {
     const { gLocal, rho, speedOfSound } = computeAtmoAndGravity(altRelM);
     const weight = massKg * gLocal;
     const vx_air = vxState - windSpeedMs;
@@ -401,151 +422,481 @@ export function calculateApogee(
     };
   };
 
+  const reset = (initialT = 0) => {
+    t = initialT;
+    x = 0;
+    h = 0;
+    vx = 0;
+    vy = 0;
+    v = 0;
+    leftRail = false;
+    clearedRail = false;
+    railExitVelocity = 0;
+    railExitTime = 0;
+    railExitAngleOfAttackDeg = 0;
+    railExitAirspeed = 0;
+    maxRailVelocitySeen = 0;
+    hasLiftedOff = false;
+  };
+
+  const step = (
+    dt: number,
+    thrustStart: number,
+    thrustEnd: number,
+    massStart: number,
+    massEnd: number,
+    targetNextT?: number
+  ): AscentStepOutcome => {
+    const current_dt = Math.max(1e-6, dt);
+    const safeM0 = Math.max(0.01, massStart || safeDryMass);
+    const safeM1 = Math.max(0.01, massEnd || safeDryMass);
+    const thrustMid = 0.5 * (thrustStart + thrustEnd);
+    const massMid = 0.5 * (safeM0 + safeM1);
+
+    const prevDist = Math.hypot(x, h);
+    const prevV = v;
+    const prevT = t;
+    const prevX = x;
+    const prevH = h;
+    const prevVy = vy;
+    const on_launch_rail = !leftRail && prevDist < railLengthM;
+
+    // RK2 (Midpoint method) ascent integration
+    const k1 = computeAscentDeriv(h, vx, vy, thrustStart, safeM0, on_launch_rail);
+    const hMid = Math.max(0, h + 0.5 * current_dt * vy);
+    const vxMid = vx + 0.5 * current_dt * k1.ax;
+    const vyMid = vy + 0.5 * current_dt * k1.ay;
+    const k2 = computeAscentDeriv(hMid, vxMid, vyMid, thrustMid, massMid, on_launch_rail);
+
+    const xNext = x + vxMid * current_dt;
+    const hNext = h + vyMid * current_dt;
+    let vxNext = vx + k2.ax * current_dt;
+    let vyNext = vy + k2.ay * current_dt;
+
+    if (on_launch_rail) {
+      const v_rail = vxNext * cos_theta_0 + vyNext * sin_theta_0;
+      if (v_rail <= 0) {
+        vxNext = 0;
+        vyNext = 0;
+      } else {
+        vxNext = v_rail * cos_theta_0;
+        vyNext = v_rail * sin_theta_0;
+      }
+    }
+
+    x = xNext;
+    h = hNext;
+    vx = vxNext;
+    vy = vyNext;
+    v = Math.hypot(vx, vy);
+
+    if (on_launch_rail && v > maxRailVelocitySeen) {
+      maxRailVelocitySeen = v;
+    }
+
+    if (h > 0.1 || v > 1.0) {
+      hasLiftedOff = true;
+    }
+
+    t = targetNextT !== undefined ? targetNextT : t + current_dt;
+
+    const totalAccel = Math.hypot(k2.ax, k2.ay);
+    const mach = k2.mach;
+
+    // Detect premature ground impact even if motor burn/tail-off table has not ended yet
+    if (hasLiftedOff && prevH > 0 && h <= 0 && vy < 0) {
+      const denom = Math.max(1e-9, prevH - h);
+      const frac = Math.max(0, Math.min(1, prevH / denom));
+      const impactT = prevT + frac * (t - prevT);
+      const impactX = prevX + frac * (x - prevX);
+      const impactVy = prevVy + frac * (vy - prevVy);
+
+      h = 0;
+      x = impactX;
+      t = impactT;
+      vy = 0;
+      v = Math.abs(vx);
+
+      const atmoImpact = computeAtmoAndGravity(0);
+      return {
+        prevT,
+        prevX,
+        prevH,
+        prevVy,
+        t,
+        x,
+        h,
+        vx,
+        vy,
+        v,
+        totalAccel,
+        mach,
+        gammaRad: Math.PI / 2,
+        onRail: on_launch_rail,
+        impactedGround: true,
+        impactDescentRateMs: Math.abs(impactVy),
+        pressurePa: atmoImpact.pressurePa,
+        atmo: atmoImpact,
+      };
+    }
+
+    if (h < 0) {
+      h = 0;
+      if (vy < 0) {
+        vy = 0;
+        v = Math.abs(vx);
+      }
+    }
+
+    const newDist = Math.hypot(x, h);
+    if (on_launch_rail && newDist >= railLengthM) {
+      const frac = Math.max(0, Math.min(1, (railLengthM - prevDist) / Math.max(1e-9, newDist - prevDist)));
+      railExitVelocity = prevV + frac * (v - prevV);
+      railExitTime = prevT + frac * (t - prevT);
+      const exitAero = computeRailExitAero(railExitVelocity);
+      railExitAirspeed = exitAero.airspeed;
+      railExitAngleOfAttackDeg = exitAero.aoaDeg;
+      clearedRail = true;
+      leftRail = true;
+    }
+
+    const gammaRad = on_launch_rail ? theta_0 : v > 0.1 ? Math.atan2(vy, vx) : theta_0;
+    const atmoAfter = computeAtmoAndGravity(h);
+
+    return {
+      prevT,
+      prevX,
+      prevH,
+      prevVy,
+      t,
+      x,
+      h,
+      vx,
+      vy,
+      v,
+      totalAccel,
+      mach,
+      gammaRad,
+      onRail: on_launch_rail,
+      impactedGround: false,
+      pressurePa: atmoAfter.pressurePa,
+      atmo: atmoAfter,
+    };
+  };
+
+  const finalizeRailIfNotCleared = (apogeeTime: number) => {
+    if (!clearedRail) {
+      railExitVelocity = maxRailVelocitySeen;
+      railExitTime = apogeeTime;
+      const exitAero = computeRailExitAero(railExitVelocity);
+      railExitAirspeed = exitAero.airspeed;
+      railExitAngleOfAttackDeg = exitAero.aoaDeg;
+    }
+  };
+
+  return {
+    constants: {
+      mach_ref,
+      cd_ref,
+      d_rocket,
+      h_launch,
+      T_celcius,
+      launchPressurePa,
+      railLengthM,
+      windSpeedMs,
+      angle_deg,
+      theta_0,
+      cos_theta_0,
+      sin_theta_0,
+      area_ref,
+      safeDryMass,
+    },
+    getAtmo: computeAtmoAndGravity,
+    computeDeriv: computeAscentDeriv,
+    computeRailExitAero,
+    reset,
+    step,
+    finalizeRailIfNotCleared,
+    getState: () => ({
+      t,
+      x,
+      h,
+      vx,
+      vy,
+      v,
+      leftRail,
+      clearedRail,
+      railExitVelocity,
+      railExitTime,
+      railExitAngleOfAttackDeg,
+      railExitAirspeed,
+      maxRailVelocitySeen,
+      hasLiftedOff,
+    }),
+  };
+}
+
+export function calculateApogee(
+  tt: number[],
+  vec_thrust_N: number[],
+  vec_mass: number[], // m_dry + mgra_total
+  m_dry: number,
+  d_rocket: number = 0.08,
+  h_launch: number = 169,
+  T_celcius: number = 28,
+  mach_ref_raw: number[] = DEFAULT_MACH_REF,
+  cd_ref_raw: number[] = DEFAULT_CD_REF,
+  flight_path_angle_deg: number = 90,
+  options?: ApogeeOptions
+): ApogeeResult {
+  const recoveryMode: RecoveryMode = options?.recoveryMode ?? 'single';
+  const chuteDiameterM = Math.max(0.05, Number(options?.chuteDiameterM ?? 1.5) || 1.5);
+  const chuteCd = Math.max(0.1, Number(options?.chuteCd ?? 1.5) || 1.5);
+  const drogueDiameterM = Math.max(0.05, Number(options?.drogueDiameterM ?? 0.45) || 0.45);
+  const drogueCd = Math.max(0.1, Number(options?.drogueCd ?? 1.5) || 1.5);
+  const mainDeployAltM = Math.max(10, Number(options?.mainDeployAltM ?? 300) || 300);
+  const summaryOnly = Boolean(options?.summaryOnly);
+  const traceDtS =
+    options?.traceDtS !== undefined && options.traceDtS > 0 ? options.traceDtS : 0;
+  const tracePts: { t: number; h: number }[] | undefined = traceDtS > 0 ? [] : undefined;
+  let lastTraceT = -Infinity;
+
+  const mainChuteCdA = chuteCd * (Math.PI / 4) * chuteDiameterM * chuteDiameterM;
+  const drogueChuteCdA = drogueCd * (Math.PI / 4) * drogueDiameterM * drogueDiameterM;
+
+  const stepper = createAscentStepper({
+    dryRocketMassKg: m_dry,
+    rocketDiameterM: d_rocket,
+    launchAltitudeM: h_launch,
+    launchTempC: T_celcius,
+    launchPressurePa: options?.launchPressurePa,
+    flightPathAngleDeg: flight_path_angle_deg,
+    railLengthM: options?.railLengthM,
+    windSpeedMs: options?.windSpeedMs,
+    machRef: mach_ref_raw,
+    cdRef: cd_ref_raw,
+  });
+
+  const {
+    mach_ref,
+    cd_ref,
+    railLengthM,
+    windSpeedMs,
+    angle_deg,
+    theta_0,
+    area_ref,
+    safeDryMass,
+  } = stepper.constants;
+  const minRecommendedRailVel = computeMinSafeRailVelocity(windSpeedMs);
+  const computeAtmoAndGravity = stepper.getAtmo;
+
+  const N = tt.length;
+
+  let t = 0;
+  let x = 0;
+  let h = 0;
+  let vx = 0;
+  let vy = 0;
+  let v = 0;
+
+  const hist_t: number[] = [];
+  const hist_x: number[] = [];
+  const hist_h: number[] = [];
+  const hist_v: number[] = [];
+  const hist_vx: number[] = [];
+  const hist_vy: number[] = [];
+  const hist_a: number[] = [];
+  const hist_mach: number[] = [];
+  const hist_pitch: number[] = [];
+  const hist_gamma: number[] = [];
+  const hist_phase: FlightPhaseTag[] = [];
+
+  let idx = 0;
+  let maxApogee = 0;
+  let maxRange = 0;
+  let maxVelocity = 0;
+  let maxAcceleration = 0;
+  let apogeeTime = 0;
+  const burnoutTime = N > 0 ? tt[N - 1] || 0 : 0;
+
+  let clearedRail = false;
+  let railExitVelocity = 0;
+  let railExitTime = 0;
+  let railExitAngleOfAttackDeg = 0;
+  let railExitAirspeed = 0;
+
+  let apogeeReached = false;
+  let drogueDeployTime: number | undefined = undefined;
+  let mainDeployTime: number | undefined = undefined;
+  let landingTime: number | undefined = undefined;
+  let landingRange: number | undefined = undefined;
+  let descentRateMs: number | undefined = undefined;
+
   // Record exact initial pad state at t = 0 before advancing any step
   const initialT = N > 0 ? Number(tt[0]) || 0 : 0;
+  stepper.reset(initialT);
   const initialThrust = N > 0 ? Number(vec_thrust_N[0]) || 0 : 0;
   const initialMass = N > 0 ? Math.max(0.01, Number(vec_mass[0]) || safeDryMass) : safeDryMass;
-  const initialDeriv = computeAscentDeriv(0, 0, 0, initialThrust, initialMass, true);
+  const initialDeriv = stepper.computeDeriv(0, 0, 0, initialThrust, initialMass, true);
   const initialAccel = Math.hypot(initialDeriv.ax, initialDeriv.ay);
 
   t = initialT;
-  hist_t.push(t);
-  hist_x.push(0);
-  hist_h.push(0);
-  hist_v.push(0);
-  hist_vx.push(0);
-  hist_vy.push(0);
-  hist_a.push(initialAccel);
-  hist_mach.push(initialDeriv.mach);
-  hist_pitch.push(theta_0);
-  hist_gamma.push(angle_deg);
-  hist_phase.push('pad');
+  if (!summaryOnly) {
+    hist_t.push(t);
+    hist_x.push(0);
+    hist_h.push(0);
+    hist_v.push(0);
+    hist_vx.push(0);
+    hist_vy.push(0);
+    hist_a.push(initialAccel);
+    hist_mach.push(initialDeriv.mach);
+    hist_pitch.push(theta_0);
+    hist_gamma.push(angle_deg);
+    hist_phase.push('pad');
+  }
+  if (tracePts) {
+    tracePts.push({ t, h: 0 });
+    lastTraceT = t;
+  }
   maxAcceleration = Math.max(maxAcceleration, initialAccel);
   idx = N > 1 ? 1 : N;
 
   while (true) {
     if (!apogeeReached) {
       let thrustStart = 0;
-      let thrustMid = 0;
       let thrustEnd = 0;
       let massStart = safeDryMass;
-      let massMid = safeDryMass;
+      let massEnd = safeDryMass;
       let current_dt = 0.015;
+      let targetNextT: number | undefined = undefined;
 
       if (idx < N) {
         const prevIdx = Math.max(0, idx - 1);
-        const f0 = Number(vec_thrust_N[prevIdx] ?? 0) || 0;
-        const f1 = Number(vec_thrust_N[idx] ?? 0) || 0;
-        const m0 = Math.max(0.01, Number(vec_mass[prevIdx] ?? safeDryMass) || safeDryMass);
-        const m1 = Math.max(0.01, Number(vec_mass[idx] ?? safeDryMass) || safeDryMass);
-        thrustStart = f0;
-        thrustMid = 0.5 * (f0 + f1);
-        thrustEnd = f1;
-        massStart = m0;
-        massMid = 0.5 * (m0 + m1);
+        thrustStart = Number(vec_thrust_N[prevIdx] ?? 0) || 0;
+        thrustEnd = Number(vec_thrust_N[idx] ?? 0) || 0;
+        massStart = Math.max(0.01, Number(vec_mass[prevIdx] ?? safeDryMass) || safeDryMass);
+        massEnd = Math.max(0.01, Number(vec_mass[idx] ?? safeDryMass) || safeDryMass);
         current_dt = Math.max(1e-6, (Number(tt[idx]) || t) - (Number(tt[prevIdx]) || t));
+        targetNextT = tt[idx];
       }
 
-      const prevDist = Math.hypot(x, h);
-      const prevV = v;
-      const prevT = t;
-      const on_launch_rail = !leftRail && prevDist < railLengthM;
+      const stepRes = stepper.step(current_dt, thrustStart, thrustEnd, massStart, massEnd, targetNextT);
+      x = stepRes.x;
+      h = stepRes.h;
+      vx = stepRes.vx;
+      vy = stepRes.vy;
+      v = stepRes.v;
+      t = stepRes.t;
 
-      // RK2 (Midpoint method) ascent integration
-      const k1 = computeAscentDeriv(h, vx, vy, thrustStart, massStart, on_launch_rail);
-      const hMid = Math.max(0, h + 0.5 * current_dt * vy);
-      const vxMid = vx + 0.5 * current_dt * k1.ax;
-      const vyMid = vy + 0.5 * current_dt * k1.ay;
-      const k2 = computeAscentDeriv(hMid, vxMid, vyMid, thrustMid, massMid, on_launch_rail);
-
-      const xNext = x + vxMid * current_dt;
-      const hNext = h + vyMid * current_dt;
-      let vxNext = vx + k2.ax * current_dt;
-      let vyNext = vy + k2.ay * current_dt;
-
-      if (on_launch_rail) {
-        const v_rail = vxNext * cos_theta_0 + vyNext * sin_theta_0;
-        if (v_rail <= 0) {
-          vxNext = 0;
-          vyNext = 0;
-        } else {
-          vxNext = v_rail * cos_theta_0;
-          vyNext = v_rail * sin_theta_0;
+      if (stepRes.impactedGround) {
+        const impactVy = -(stepRes.impactDescentRateMs ?? 0);
+        if (stepRes.prevVy > 0 && impactVy <= 0) {
+          const fracPeak = Math.max(0, Math.min(1, stepRes.prevVy / Math.max(1e-9, stepRes.prevVy - impactVy)));
+          const tPeak = stepRes.prevT + fracPeak * (t - stepRes.prevT);
+          const hPeak = stepRes.prevH + 0.5 * stepRes.prevVy * (tPeak - stepRes.prevT);
+          if (hPeak >= maxApogee) {
+            maxApogee = hPeak;
+            apogeeTime = tPeak;
+          }
         }
-      }
+        descentRateMs = stepRes.impactDescentRateMs ?? 0;
+        landingTime = t;
+        landingRange = x;
+        if (Math.abs(x) > maxRange) maxRange = Math.abs(x);
+        if (v > maxVelocity) maxVelocity = v;
+        if (stepRes.totalAccel > maxAcceleration) maxAcceleration = stepRes.totalAccel;
 
-      x = xNext;
-      h = hNext;
-      vx = vxNext;
-      vy = vyNext;
-      v = Math.hypot(vx, vy);
-
-      if (on_launch_rail && v > maxRailVelocitySeen) {
-        maxRailVelocitySeen = v;
-      }
-
-      if (h < 0) {
-        h = 0;
-        if (vy < 0) {
-          vy = 0;
-          v = Math.abs(vx);
+        if (!summaryOnly) {
+          hist_t.push(t);
+          hist_x.push(x);
+          hist_h.push(0);
+          hist_v.push(v);
+          hist_vx.push(vx);
+          hist_vy.push(0);
+          hist_a.push(stepRes.totalAccel);
+          hist_mach.push(stepRes.mach);
+          hist_pitch.push(Math.PI / 2);
+          hist_gamma.push(-90);
+          hist_phase.push('landed');
         }
+        if (tracePts) {
+          tracePts.push({ t, h: 0 });
+          lastTraceT = t;
+        }
+
+        stepper.finalizeRailIfNotCleared(apogeeTime);
+        const railState = stepper.getState();
+        clearedRail = railState.clearedRail;
+        railExitVelocity = railState.railExitVelocity;
+        railExitTime = railState.railExitTime;
+        railExitAirspeed = railState.railExitAirspeed;
+        railExitAngleOfAttackDeg = railState.railExitAngleOfAttackDeg;
+        apogeeReached = true;
+        break;
       }
 
-      t = idx < N ? tt[idx] : t + current_dt;
-
-      const total_a = Math.hypot(k2.ax, k2.ay);
-      const mach = k2.mach;
-
-      const newDist = Math.hypot(x, h);
-      if (on_launch_rail && newDist >= railLengthM) {
-        const frac = Math.max(0, Math.min(1, (railLengthM - prevDist) / Math.max(1e-9, newDist - prevDist)));
-        railExitVelocity = prevV + frac * (v - prevV);
-        railExitTime = prevT + frac * (t - prevT);
-        const exitAero = computeRailExitAero(railExitVelocity);
-        railExitAirspeed = exitAero.airspeed;
-        railExitAngleOfAttackDeg = exitAero.aoaDeg;
-        clearedRail = true;
-        leftRail = true;
-      }
-
-      const currentGammaRad = on_launch_rail ? theta_0 : v > 0.1 ? Math.atan2(vy, vx) : theta_0;
       const tag: FlightPhaseTag =
         idx < N && Math.max(thrustStart, thrustEnd) > 1e-3
           ? 'powered'
           : 'coast';
 
-      hist_t.push(t);
-      hist_x.push(x);
-      hist_h.push(h);
-      hist_v.push(v);
-      hist_vx.push(vx);
-      hist_vy.push(vy);
-      hist_a.push(total_a);
-      hist_mach.push(mach);
-      hist_pitch.push(currentGammaRad);
-      hist_gamma.push((currentGammaRad * 180) / Math.PI);
-      hist_phase.push(tag);
+      if (!summaryOnly) {
+        hist_t.push(t);
+        hist_x.push(x);
+        hist_h.push(h);
+        hist_v.push(v);
+        hist_vx.push(vx);
+        hist_vy.push(vy);
+        hist_a.push(stepRes.totalAccel);
+        hist_mach.push(stepRes.mach);
+        hist_pitch.push(stepRes.gammaRad);
+        hist_gamma.push((stepRes.gammaRad * 180) / Math.PI);
+        hist_phase.push(tag);
+      }
+      if (tracePts && t - lastTraceT >= traceDtS) {
+        tracePts.push({ t, h });
+        lastTraceT = t;
+      }
 
+      if (stepRes.prevVy > 0 && vy <= 0) {
+        const fracPeak = Math.max(0, Math.min(1, stepRes.prevVy / Math.max(1e-9, stepRes.prevVy - vy)));
+        const tPeak = stepRes.prevT + fracPeak * (t - stepRes.prevT);
+        const hPeak = stepRes.prevH + 0.5 * stepRes.prevVy * (tPeak - stepRes.prevT);
+        if (hPeak >= maxApogee) {
+          maxApogee = hPeak;
+          apogeeTime = tPeak;
+        }
+      }
       if (h >= maxApogee) {
         maxApogee = h;
         apogeeTime = t;
       }
       if (Math.abs(x) > maxRange) maxRange = Math.abs(x);
       if (v > maxVelocity) maxVelocity = v;
-      if (total_a > maxAcceleration) maxAcceleration = total_a;
+      if (stepRes.totalAccel > maxAcceleration) maxAcceleration = stepRes.totalAccel;
 
       idx++;
 
       if (vy <= 0 && idx >= N) {
         apogeeReached = true;
-        if (!clearedRail) {
-          railExitVelocity = maxRailVelocitySeen;
-          railExitTime = apogeeTime;
-          const exitAero = computeRailExitAero(railExitVelocity);
-          railExitAirspeed = exitAero.airspeed;
-          railExitAngleOfAttackDeg = exitAero.aoaDeg;
+        stepper.finalizeRailIfNotCleared(apogeeTime);
+        const railState = stepper.getState();
+        clearedRail = railState.clearedRail;
+        railExitVelocity = railState.railExitVelocity;
+        railExitTime = railState.railExitTime;
+        railExitAirspeed = railState.railExitAirspeed;
+        railExitAngleOfAttackDeg = railState.railExitAngleOfAttackDeg;
+
+        if (tracePts) {
+          if (apogeeTime > lastTraceT + 1e-4 && apogeeTime < t) {
+            tracePts.push({ t: apogeeTime, h: maxApogee });
+          }
+          if (t > lastTraceT + 1e-4) {
+            tracePts.push({ t, h });
+            lastTraceT = t;
+          }
         }
+
         if (recoveryMode === 'none' || h <= 0.1) {
           break;
         }
@@ -563,9 +914,15 @@ export function calculateApogee(
 
       if (idx > 1000000) break;
     } else {
-      // Recovery Descent Phase (RK2 / Midpoint sub-stepping at 10 ms internal dt, recording every 50 ms)
-      const recordDt = 0.05;
-      const subSteps = 5;
+      // Recovery Descent Phase (RK2 / Midpoint sub-stepping at 10 ms during inflation/events, larger steady steps in summaryOnly)
+      const inInflationTransient =
+        (drogueDeployTime !== undefined && t - drogueDeployTime < 2.0) ||
+        (mainDeployTime !== undefined && t - mainDeployTime < 2.0);
+      const nearDeployOrGround =
+        h < 30 ||
+        (recoveryMode === 'dual' && mainDeployTime === undefined && h - mainDeployAltM < 30);
+      const recordDt = summaryOnly && !inInflationTransient && !nearDeployOrGround ? 0.25 : 0.05;
+      const subSteps = summaryOnly && !inInflationTransient && !nearDeployOrGround ? 2 : 5;
       const subDt = recordDt / subSteps;
 
       let lastAccel = 0;
@@ -645,22 +1002,31 @@ export function calculateApogee(
       v = Math.hypot(vx, vy);
       if (Math.abs(x) > maxRange) maxRange = Math.abs(x);
 
-      const gammaRad = activePhase === 'landed' ? Math.PI / 2 : v > 0.1 ? Math.atan2(vy, vx) : -Math.PI / 2;
-      // Under parachute, rocket hangs nose-up / upright around +PI/2 with slight wind swing
-      const bodyPitchRad =
-        Math.PI / 2 - Math.max(-0.35, Math.min(0.35, ((vx - windSpeedMs) * 0.03)));
+      if (!summaryOnly) {
+        const gammaRad = activePhase === 'landed' ? Math.PI / 2 : v > 0.1 ? Math.atan2(vy, vx) : -Math.PI / 2;
+        // Under parachute, rocket hangs nose-up / upright around +PI/2 with slight wind swing
+        const bodyPitchRad =
+          Math.PI / 2 - Math.max(-0.35, Math.min(0.35, ((vx - windSpeedMs) * 0.03)));
 
-      hist_t.push(t);
-      hist_x.push(x);
-      hist_h.push(h);
-      hist_v.push(v);
-      hist_vx.push(vx);
-      hist_vy.push(vy);
-      hist_a.push(lastAccel);
-      hist_mach.push(lastMach);
-      hist_pitch.push(bodyPitchRad);
-      hist_gamma.push((gammaRad * 180) / Math.PI);
-      hist_phase.push(activePhase);
+        hist_t.push(t);
+        hist_x.push(x);
+        hist_h.push(h);
+        hist_v.push(v);
+        hist_vx.push(vx);
+        hist_vy.push(vy);
+        hist_a.push(lastAccel);
+        hist_mach.push(lastMach);
+        hist_pitch.push(bodyPitchRad);
+        hist_gamma.push((gammaRad * 180) / Math.PI);
+        hist_phase.push(activePhase);
+      }
+      if (tracePts) {
+        const descentTraceDt = Math.max(traceDtS * 3, 0.8);
+        if (h <= 0 || t - lastTraceT >= descentTraceDt) {
+          tracePts.push({ t, h });
+          lastTraceT = t;
+        }
+      }
 
       idx++;
       if (h <= 0 || t > 2400 || idx > 150000) {
@@ -710,5 +1076,6 @@ export function calculateApogee(
     drogueDeployTime,
     mainDeployTime,
     mainDeployAltM: recoveryMode === 'dual' ? mainDeployAltM : undefined,
+    trace: tracePts,
   };
 }

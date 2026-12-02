@@ -13,7 +13,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { CustomGrainShape, CustomPropellant, GrainInput, MotorInput, NozzleInput } from '../lib/types';
+import { CustomGrainShape, CustomPropellant, GrainInput, MotorInput, NozzleInput, SimulationMode, TemperatureMode } from '../lib/types';
 import {
   MissionControlSnapshot,
   getCompleteMissionControlSnapshot,
@@ -36,6 +36,8 @@ export interface HermesApplyPayload {
   motor?: MotorInput;
   nozzle?: NozzleInput;
   grains?: GrainInput[];
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
   nextCustomPropellants?: CustomPropellant[];
   nextCustomGrains?: CustomGrainShape[];
   missionControl?: MissionControlSnapshot;
@@ -49,6 +51,8 @@ interface HermesShareModalsProps {
   motor: MotorInput;
   nozzle: NozzleInput;
   grains: GrainInput[];
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
   customPropellants: CustomPropellant[];
   customGrainShapes: CustomGrainShape[];
   motorClassHint?: string;
@@ -66,6 +70,8 @@ export const HermesShareModals: React.FC<HermesShareModalsProps> = ({
   motor,
   nozzle,
   grains,
+  simulationMode,
+  temperatureMode,
   customPropellants,
   customGrainShapes,
   motorClassHint,
@@ -140,6 +146,8 @@ export const HermesShareModals: React.FC<HermesShareModalsProps> = ({
       motor,
       nozzle,
       grains,
+      simulationMode,
+      temperatureMode,
       customPropellants,
       customGrainShapes,
       missionControl: freshMc,
@@ -245,6 +253,8 @@ export const HermesShareModals: React.FC<HermesShareModalsProps> = ({
         motor: parsedPkg.inputs.motor,
         nozzle: parsedPkg.inputs.nozzle,
         grains: libraryGrains,
+        ...(parsedPkg.inputs.simulationMode ? { simulationMode: parsedPkg.inputs.simulationMode } : {}),
+        ...(parsedPkg.inputs.temperatureMode ? { temperatureMode: parsedPkg.inputs.temperatureMode } : {}),
         ...(libraryBundledProps.length > 0
           ? { bundledPropellants: libraryBundledProps }
           : {}),
@@ -265,6 +275,8 @@ export const HermesShareModals: React.FC<HermesShareModalsProps> = ({
               motor: parsedPkg.inputs.motor,
               nozzle: parsedPkg.inputs.nozzle,
               grains: resolvedGrains || parsedPkg.inputs.grains,
+              ...(parsedPkg.inputs.simulationMode ? { simulationMode: parsedPkg.inputs.simulationMode } : {}),
+              ...(parsedPkg.inputs.temperatureMode ? { temperatureMode: parsedPkg.inputs.temperatureMode } : {}),
               ...(nextCustomPropellants ? { nextCustomPropellants } : {}),
               ...(nextCustomGrains ? { nextCustomGrains } : {}),
             }

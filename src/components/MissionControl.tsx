@@ -25,6 +25,7 @@ import {
   calculateApogee,
   ApogeeResult,
   computeMinSafeRailVelocity,
+  computeStandardAtmosphere,
   getAtmosphericPressurePa,
   getExitMach,
   getTTIThrustCoefficient,
@@ -35,21 +36,270 @@ import { ThemeColors } from "../lib/theme";
 import { Download, FileSpreadsheet, Sparkles, CheckCircle2, Layers, UploadCloud, HelpCircle, X, Compass, ExternalLink, Lock, Wind, Umbrella, Ruler, AlertTriangle } from "lucide-react";
 import * as XLSX from "xlsx";
 import { recordFlightTelemetry } from "../lib/telemetry";
+import { MonteCarloPanel } from "./MonteCarloPanel";
 
 import {
   ExpDataType,
   HERMES_MC_IMPORTED_EVENT,
   MissionControlSnapshot,
+  PadPressureUnit,
+  RailAzimuth,
+  azimuthDegToCardinal,
+  formatPressureInUnit,
+  getEffectiveLaunchPressurePa,
   loadDraftMissionControlParams,
   loadMissionControlAero,
   loadMissionControlExp,
   loadSavedMissionControlParams,
   parseAeroDataRaw,
+  parsePadPressureUnit,
+  parseRailAzimuth,
+  pressureUnitToHpa,
   saveMissionControlAero,
   saveMissionControlDraft,
   saveMissionControlExp,
   saveMissionControlParams,
 } from "../lib/missionControlStorage";
+
+const PAD_PRESSURE_UNITS: PadPressureUnit[] = ["hPa", "Pa", "kPa", "MPa", "bar", "atm"];
+
+const FlightPathSchematic: React.FC<{ angleDeg: number }> = ({ angleDeg }) => {
+  const safeAngle = Math.max(0, Math.min(90, Number.isFinite(angleDeg) ? angleDeg : 90));
+  const tiltDeg = 90 - safeAngle;
+  const rad = (safeAngle * Math.PI) / 180;
+  const cx = 20;
+  const cy = 44;
+  const arcR = 17;
+  const arcEndX = cx + arcR * Math.cos(rad);
+  const arcEndY = cy - arcR * Math.sin(rad);
+  const largeArc = 0;
+
+  return (
+    <svg
+      viewBox="0 0 76 54"
+      className="w-[76px] h-[54px] shrink-0 rounded border border-border/70 bg-background/80"
+      aria-label={`Flight path angle ${safeAngle}°`}
+    >
+      {/* Ground line */}
+      <line x1="6" y1={cy} x2="70" y2={cy} stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.2" />
+      {/* Vertical 90° reference dashed line */}
+      <line
+        x1={cx}
+        y1={cy}
+        x2={cx}
+        y2="8"
+        stroke="currentColor"
+        strokeOpacity="0.28"
+        strokeWidth="1"
+        strokeDasharray="2 2"
+      />
+      {/* Angle arc from horizontal */}
+      {safeAngle > 2 && safeAngle < 89.5 && (
+        <path
+          d={`M ${cx + arcR} ${cy} A ${arcR} ${arcR} 0 ${largeArc} 0 ${arcEndX.toFixed(1)} ${arcEndY.toFixed(1)}`}
+          fill="none"
+          stroke="var(--primary)"
+          strokeWidth="1.2"
+          strokeOpacity="0.85"
+        />
+      )}
+      {/* Launch rail + rocket rotated around pad pivot */}
+      <g transform={`translate(${cx}, ${cy}) rotate(${tiltDeg})`}>
+        {/* Rail bar */}
+        <line x1="-2.5" y1="0" x2="-2.5" y2="-33" stroke="currentColor" strokeOpacity="0.5" strokeWidth="1.4" />
+        {/* Stylized rocket body */}
+        <rect x="0" y="-26" width="4" height="17" rx="1" fill="var(--primary)" />
+        {/* Nose cone */}
+        <polygon points="0,-26 4,-26 2,-33" fill="var(--primary)" />
+        {/* Fins */}
+        <polygon points="0,-11 -2.5,-8 0,-8" fill="var(--primary)" opacity="0.85" />
+        <polygon points="4,-11 6.5,-8 4,-8" fill="var(--primary)" opacity="0.85" />
+      </g>
+      {/* Pad base dot */}
+      <circle cx={cx} cy={cy} r="2.2" fill="currentColor" />
+      {/* Angle text */}
+      <text
+        x="69"
+        y="13"
+        textAnchor="end"
+        className="fill-muted-foreground font-mono text-[8.5px] font-semibold"
+      >
+        {safeAngle.toFixed(0)}°
+      </text>
+    </svg>
+  );
+};
+
+const RailAzimuthCompassSchematic: React.FC<{
+  azimuthDeg: number;
+  westLabel: string;
+  onSelectDeg?: (deg: number) => void;
+}> = ({ azimuthDeg, westLabel, onSelectDeg }) => {
+  const norm = ((Number.isFinite(azimuthDeg) ? azimuthDeg : 0) % 360 + 360) % 360;
+  const cx = 32;
+  const cy = 32;
+  const r = 21;
+  const rad = ((norm - 90) * Math.PI) / 180; // SVG screen coords: 0° = top (0, -1)
+  const tipX = cx + Math.cos(rad) * (r - 2);
+  const tipY = cy + Math.sin(rad) * (r - 2);
+
+  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!onSelectDeg) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dx = ((e.clientX - rect.left) / rect.width) * 64 - cx;
+    const dy = ((e.clientY - rect.top) / rect.height) * 64 - cy;
+    if (Math.hypot(dx, dy) < 4) return;
+    const clickedDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+    const snapped = Math.round(clickedDeg / 5) * 5;
+    onSelectDeg(snapped >= 360 ? 0 : snapped);
+  };
+
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      onClick={handleSvgClick}
+      className="w-[62px] h-[62px] shrink-0 rounded border border-border/70 bg-background/80 cursor-pointer select-none"
+      aria-label={`Rail azimuth ${norm.toFixed(0)}°`}
+    >
+      <title>Click compass ring to set direction (5° steps)</title>
+      {/* Outer ring */}
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.1" />
+      {/* Diagonal ticks */}
+      {[45, 135, 225, 315].map((a) => {
+        const ar = ((a - 90) * Math.PI) / 180;
+        return (
+          <line
+            key={a}
+            x1={cx + Math.cos(ar) * (r - 3)}
+            y1={cy + Math.sin(ar) * (r - 3)}
+            x2={cx + Math.cos(ar) * r}
+            y2={cy + Math.sin(ar) * r}
+            stroke="currentColor"
+            strokeOpacity="0.28"
+            strokeWidth="0.9"
+          />
+        );
+      })}
+      {/* Crosshair */}
+      <line x1={cx - r + 4} y1={cy} x2={cx + r - 4} y2={cy} stroke="currentColor" strokeOpacity="0.14" strokeWidth="0.8" />
+      <line x1={cx} y1={cy - r + 4} x2={cx} y2={cy + r - 4} stroke="currentColor" strokeOpacity="0.14" strokeWidth="0.8" />
+
+      {/* Cardinal letters */}
+      <text x={cx} y="8.5" textAnchor="middle" className="fill-red-500 font-mono text-[8px] font-bold">
+        N
+      </text>
+      <text x={cx + r + 5.5} y={cy + 2.5} textAnchor="middle" className="fill-muted-foreground font-mono text-[7.5px] font-semibold">
+        E
+      </text>
+      <text x={cx} y="61" textAnchor="middle" className="fill-muted-foreground font-mono text-[7.5px] font-semibold">
+        S
+      </text>
+      <text x={cx - r - 5.5} y={cy + 2.5} textAnchor="middle" className="fill-muted-foreground font-mono text-[7.5px] font-semibold">
+        {westLabel}
+      </text>
+
+      {/* Directional Arrow */}
+      <line x1={cx} y1={cy} x2={tipX} y2={tipY} stroke="#ef4444" strokeWidth="2" strokeLinecap="round" />
+      <polygon
+        points={`${tipX},${tipY} ${tipX - 5 * Math.cos(rad - 0.48)},${tipY - 5 * Math.sin(rad - 0.48)} ${tipX - 5 * Math.cos(rad + 0.48)},${tipY - 5 * Math.sin(rad + 0.48)}`}
+        fill="#ef4444"
+      />
+      <circle cx={cx} cy={cy} r="2.3" fill="currentColor" />
+    </svg>
+  );
+};
+
+const RecoveryModeSchematic: React.FC<{
+  mode: RecoveryMode;
+  mainDeployAltM: number;
+  t: any;
+}> = ({ mode, mainDeployAltM, t }) => {
+  return (
+    <svg
+      viewBox="0 0 260 54"
+      className="w-full h-[54px] rounded border border-border/70 bg-background/70"
+      aria-label={`Recovery schematic: ${mode}`}
+    >
+      {/* Ground */}
+      <line x1="8" y1="47" x2="252" y2="47" stroke="currentColor" strokeOpacity="0.32" strokeWidth="1.2" />
+
+      {/* Ascent curve */}
+      <path
+        d="M 20 47 Q 58 10 104 12"
+        fill="none"
+        stroke="var(--primary)"
+        strokeWidth="1.6"
+      />
+      <circle cx="20" cy="47" r="2.2" fill="currentColor" />
+
+      {/* Apogee node */}
+      <circle cx="104" cy="12" r="2.6" fill="#f97316" />
+      <text x="104" y="8" textAnchor="middle" className="fill-muted-foreground font-mono text-[7px] font-semibold">
+        {t.mc_schematic_apogee || "Apogee"}
+      </text>
+
+      {mode === "none" && (
+        <>
+          <path
+            d="M 104 12 Q 152 14 196 47"
+            fill="none"
+            stroke="currentColor"
+            strokeOpacity="0.45"
+            strokeWidth="1.3"
+            strokeDasharray="3 3"
+          />
+          <text x="192" y="29" textAnchor="middle" className="fill-muted-foreground font-mono text-[7.5px]">
+            {t.mc_schematic_ballistic || "Ballistic"}
+          </text>
+        </>
+      )}
+
+      {mode === "single" && (
+        <>
+          {/* Descent path under Main */}
+          <path d="M 104 12 Q 145 24 184 47" fill="none" stroke="var(--primary)" strokeWidth="1.4" strokeDasharray="3 2" />
+          {/* Main Parachute icon */}
+          <path d="M 142 22 C 142 13 158 13 158 22 Z" fill="var(--primary)" fillOpacity="0.25" stroke="var(--primary)" strokeWidth="1.1" />
+          <line x1="143" y1="22" x2="150" y2="30" stroke="var(--primary)" strokeWidth="0.8" />
+          <line x1="157" y1="22" x2="150" y2="30" stroke="var(--primary)" strokeWidth="0.8" />
+          <circle cx="150" cy="31" r="1.6" fill="var(--primary)" />
+          <text x="172" y="21" textAnchor="start" className="fill-foreground font-mono text-[7.5px] font-semibold">
+            {t.mc_schematic_main || "Main"}
+          </text>
+        </>
+      )}
+
+      {mode === "dual" && (
+        <>
+          {/* Main Deploy altitude dashed horizon */}
+          <line x1="125" y1="30" x2="246" y2="30" stroke="#f97316" strokeOpacity="0.45" strokeWidth="0.9" strokeDasharray="2 2" />
+          <text x="246" y="27.5" textAnchor="end" className="fill-amber-600 dark:fill-amber-400 font-mono text-[7px] font-semibold">
+            {Math.round(mainDeployAltM)} m
+          </text>
+
+          {/* Drogue stage */}
+          <path d="M 104 12 L 152 30" fill="none" stroke="#f97316" strokeWidth="1.4" strokeDasharray="2 2" />
+          <path d="M 123 14 C 123 8.5 133 8.5 133 14 Z" fill="#f97316" fillOpacity="0.25" stroke="#f97316" strokeWidth="1" />
+          <line x1="124" y1="14" x2="128" y2="20" stroke="#f97316" strokeWidth="0.7" />
+          <line x1="132" y1="14" x2="128" y2="20" stroke="#f97316" strokeWidth="0.7" />
+          <text x="137" y="13.5" textAnchor="start" className="fill-amber-600 dark:fill-amber-400 font-mono text-[7px] font-semibold">
+            {t.mc_schematic_drogue || "Drogue"}
+          </text>
+
+          {/* Main stage */}
+          <circle cx="152" cy="30" r="2" fill="#f97316" />
+          <path d="M 152 30 Q 178 39 204 47" fill="none" stroke="var(--primary)" strokeWidth="1.5" />
+          <path d="M 171 33 C 171 23 189 23 189 33 Z" fill="var(--primary)" fillOpacity="0.25" stroke="var(--primary)" strokeWidth="1.1" />
+          <line x1="172" y1="33" x2="180" y2="41" stroke="var(--primary)" strokeWidth="0.8" />
+          <line x1="188" y1="33" x2="180" y2="41" stroke="var(--primary)" strokeWidth="0.8" />
+          <text x="195" y="42" textAnchor="start" className="fill-foreground font-mono text-[7.5px] font-semibold">
+            {t.mc_schematic_main || "Main"}
+          </text>
+        </>
+      )}
+    </svg>
+  );
+};
 
 export { loadSavedMissionControlParams };
 
@@ -163,6 +413,7 @@ export function MissionControl({
   results,
   lang,
   onApogeeUpdate,
+  onParamsApplied,
   nozzleParams,
   motorMassKg = 0,
   propellantMassKg = 0,
@@ -171,6 +422,7 @@ export function MissionControl({
   results: SimulationResults | null;
   lang: Language;
   onApogeeUpdate?: (sim: ApogeeResult | null, exp: ApogeeResult | null) => void;
+  onParamsApplied?: () => void;
   nozzleParams?: any;
   motorMassKg?: number;
   propellantMassKg?: number;
@@ -192,7 +444,33 @@ export function MissionControl({
   const [rocketDiameter, setRocketDiameter] = useState(initialDraft.rocketDiameter);
   const [launchAltitude, setLaunchAltitude] = useState(initialDraft.launchAltitude);
   const [launchTemp, setLaunchTemp] = useState(initialDraft.launchTemp);
+  const [useCustomLaunchPressure, setUseCustomLaunchPressure] = useState(
+    Boolean(initialDraft.useCustomLaunchPressure)
+  );
+  const [launchPressureHpa, setLaunchPressureHpa] = useState(
+    initialDraft.launchPressureHpa ??
+      Number((getAtmosphericPressurePa(initialDraft.launchAltitude) / 100).toFixed(2))
+  );
+  const [padPressureUnit, setPadPressureUnit] = useState<PadPressureUnit>(
+    parsePadPressureUnit(initialDraft.padPressureUnit)
+  );
+  const [pressureInputDraft, setPressureInputDraft] = useState<string>(() =>
+    formatPressureInUnit(
+      initialDraft.launchPressureHpa ??
+        Number((getAtmosphericPressurePa(initialDraft.launchAltitude) / 100).toFixed(2)),
+      parsePadPressureUnit(initialDraft.padPressureUnit)
+    )
+  );
+  const isPressureInputFocusedRef = useRef(false);
   const [flightPathAngle, setFlightPathAngle] = useState(initialDraft.flightPathAngle);
+  const [railAzimuth, setRailAzimuth] = useState<RailAzimuth>(
+    parseRailAzimuth(initialDraft.railAzimuth)
+  );
+  const [railAzimuthDraft, setRailAzimuthDraft] = useState<string>(() =>
+    String(parseRailAzimuth(initialDraft.railAzimuth))
+  );
+  const isAzimuthFocusedRef = useRef(false);
+  const justFocusedAzimuthRef = useRef(false);
   const [railLengthM, setRailLengthM] = useState(initialDraft.railLengthM);
   const [windSpeedMs, setWindSpeedMs] = useState(initialDraft.windSpeedMs);
   const [recoveryMode, setRecoveryMode] = useState<RecoveryMode>(initialDraft.recoveryMode);
@@ -358,7 +636,13 @@ export function MissionControl({
     rocketDiameter: initialApplied.rocketDiameter,
     launchAltitude: initialApplied.launchAltitude,
     launchTemp: initialApplied.launchTemp,
+    useCustomLaunchPressure: Boolean(initialApplied.useCustomLaunchPressure),
+    launchPressureHpa:
+      initialApplied.launchPressureHpa ??
+      Number((getAtmosphericPressurePa(initialApplied.launchAltitude) / 100).toFixed(2)),
+    padPressureUnit: parsePadPressureUnit(initialApplied.padPressureUnit),
     flightPathAngle: initialApplied.flightPathAngle,
+    railAzimuth: parseRailAzimuth(initialApplied.railAzimuth),
     railLengthM: initialApplied.railLengthM,
     windSpeedMs: initialApplied.windSpeedMs,
     recoveryMode: initialApplied.recoveryMode,
@@ -370,6 +654,18 @@ export function MissionControl({
     useAeroData: initialAero.useAeroData,
     aeroParsed: initialAeroParsed,
   });
+
+  useEffect(() => {
+    if (!isPressureInputFocusedRef.current) {
+      setPressureInputDraft(formatPressureInUnit(launchPressureHpa, padPressureUnit));
+    }
+  }, [launchPressureHpa, padPressureUnit, useCustomLaunchPressure]);
+
+  useEffect(() => {
+    if (!isAzimuthFocusedRef.current) {
+      setRailAzimuthDraft(String(railAzimuth));
+    }
+  }, [railAzimuth]);
 
   // Persist aero curve changes cleanly for .hermes portability & reload retention
   useEffect(() => {
@@ -384,12 +680,17 @@ export function MissionControl({
   useEffect(() => {
     const safeAngle = Math.max(0, Math.min(90, isNaN(flightPathAngle) ? 90 : flightPathAngle));
     const safeRail = Math.max(0.2, isNaN(railLengthM) ? 2.0 : railLengthM);
+    const safeAzimuth = parseRailAzimuth(railAzimuth);
     saveMissionControlDraft({
       emptyRocketMass,
       rocketDiameter,
       launchAltitude,
       launchTemp,
+      useCustomLaunchPressure,
+      launchPressureHpa,
+      padPressureUnit,
       flightPathAngle: safeAngle,
+      railAzimuth: safeAzimuth,
       railLengthM: safeRail,
       windSpeedMs,
       recoveryMode,
@@ -404,7 +705,11 @@ export function MissionControl({
     rocketDiameter,
     launchAltitude,
     launchTemp,
+    useCustomLaunchPressure,
+    launchPressureHpa,
+    padPressureUnit,
     flightPathAngle,
+    railAzimuth,
     railLengthM,
     windSpeedMs,
     recoveryMode,
@@ -420,7 +725,10 @@ export function MissionControl({
     rocketDiameter !== calcParams.rocketDiameter ||
     launchAltitude !== calcParams.launchAltitude ||
     launchTemp !== calcParams.launchTemp ||
+    useCustomLaunchPressure !== calcParams.useCustomLaunchPressure ||
+    (useCustomLaunchPressure && launchPressureHpa !== calcParams.launchPressureHpa) ||
     flightPathAngle !== calcParams.flightPathAngle ||
+    parseRailAzimuth(railAzimuth) !== calcParams.railAzimuth ||
     railLengthM !== calcParams.railLengthM ||
     windSpeedMs !== calcParams.windSpeedMs ||
     recoveryMode !== calcParams.recoveryMode ||
@@ -435,14 +743,25 @@ export function MissionControl({
   const handleUpdate = () => {
     const safeAngle = Math.max(0, Math.min(90, isNaN(flightPathAngle) ? 90 : flightPathAngle));
     const safeRail = Math.max(0.2, isNaN(railLengthM) ? 2.0 : railLengthM);
+    const safeAzimuth = parseRailAzimuth(railAzimuth);
     if (safeAngle !== flightPathAngle) setFlightPathAngle(safeAngle);
     if (safeRail !== railLengthM) setRailLengthM(safeRail);
+    if (safeAzimuth !== railAzimuth) setRailAzimuth(safeAzimuth);
+    const isaHpa = Number((getAtmosphericPressurePa(launchAltitude) / 100).toFixed(2));
+    const safePressHpa = useCustomLaunchPressure
+      ? Math.max(250, Math.min(1150, isNaN(launchPressureHpa) ? isaHpa : launchPressureHpa))
+      : isaHpa;
+    if (safePressHpa !== launchPressureHpa) setLaunchPressureHpa(safePressHpa);
     const appliedPayload = {
       emptyRocketMass,
       rocketDiameter,
       launchAltitude,
       launchTemp,
+      useCustomLaunchPressure,
+      launchPressureHpa: safePressHpa,
+      padPressureUnit,
       flightPathAngle: safeAngle,
+      railAzimuth: safeAzimuth,
       railLengthM: safeRail,
       windSpeedMs: isNaN(windSpeedMs) ? 0 : windSpeedMs,
       recoveryMode,
@@ -455,6 +774,9 @@ export function MissionControl({
     saveMissionControlParams(appliedPayload, true);
     saveMissionControlAero({ useAeroData, aeroFileName, aeroDataRaw });
     setCalcParams({ ...appliedPayload, useAeroData, aeroParsed });
+    if (onParamsApplied) {
+      setTimeout(() => onParamsApplied(), 0);
+    }
   };
 
   // Simulated Apogee Result
@@ -494,7 +816,16 @@ export function MissionControl({
       setRocketDiameter(p.rocketDiameter);
       setLaunchAltitude(p.launchAltitude);
       setLaunchTemp(p.launchTemp);
+      setUseCustomLaunchPressure(Boolean(p.useCustomLaunchPressure));
+      setLaunchPressureHpa(
+        p.launchPressureHpa ??
+          Number((getAtmosphericPressurePa(p.launchAltitude) / 100).toFixed(2))
+      );
+      setPadPressureUnit(parsePadPressureUnit(p.padPressureUnit));
       setFlightPathAngle(p.flightPathAngle);
+      const importedAz = parseRailAzimuth(p.railAzimuth);
+      setRailAzimuth(importedAz);
+      setRailAzimuthDraft(String(importedAz));
       setRailLengthM(p.railLengthM);
       setWindSpeedMs(p.windSpeedMs);
       setRecoveryMode(p.recoveryMode);
@@ -513,6 +844,8 @@ export function MissionControl({
 
       setCalcParams({
         ...p,
+        padPressureUnit: parsePadPressureUnit(p.padPressureUnit),
+        railAzimuth: parseRailAzimuth(p.railAzimuth),
         useAeroData: Boolean(aero?.useAeroData),
         aeroParsed: parsedA,
       });
@@ -614,6 +947,7 @@ export function MissionControl({
       return;
     }
     const totalDryMass = calcParams.emptyRocketMass + motorMassKg;
+    const launchPressurePa = getEffectiveLaunchPressurePa(calcParams);
     const simResult = calculateApogee(
       results.t,
       results.E_N,
@@ -634,6 +968,7 @@ export function MissionControl({
         drogueDiameterM: calcParams.drogueDiameterM,
         drogueCd: calcParams.drogueCd,
         mainDeployAltM: calcParams.mainDeployAltM,
+        launchPressurePa,
       }
     );
     setSimApogee(simResult);
@@ -670,7 +1005,12 @@ export function MissionControl({
           const P_MPa_gauge = convertPresToMPa(d.p, calcExpParams.presUnit);
           const P_Pa_gauge = P_MPa_gauge * 1e6;
           
-          const Pa = getAtmosphericPressurePa(calcParams.launchAltitude || 0);
+          const Pa = computeStandardAtmosphere(
+            calcParams.launchAltitude || 0,
+            calcParams.launchTemp,
+            calcParams.launchAltitude || 0,
+            getEffectiveLaunchPressurePa(calcParams)
+          ).pressurePa;
           // Absolute chamber pressure: gauge pressure + atmospheric pressure (never below Pa)
           const P_Pa_abs = Math.max(Pa, P_Pa_gauge + Pa);
           
@@ -692,7 +1032,12 @@ export function MissionControl({
           } else if (d.p > 0) {
             const P_MPa_gauge = convertPresToMPa(d.p, calcExpParams.presUnit);
             const P_Pa_gauge = P_MPa_gauge * 1e6;
-            const Pa = getAtmosphericPressurePa(calcParams.launchAltitude || 0);
+            const Pa = computeStandardAtmosphere(
+              calcParams.launchAltitude || 0,
+              calcParams.launchTemp,
+              calcParams.launchAltitude || 0,
+              getEffectiveLaunchPressurePa(calcParams)
+            ).pressurePa;
             const P_Pa_abs = Math.max(Pa, P_Pa_gauge + Pa);
             const Dt = nozzleParams?.Dt0 || 18.8;
             const Ds = nozzleParams?.Ds || 37.6;
@@ -744,6 +1089,7 @@ export function MissionControl({
           drogueDiameterM: calcParams.drogueDiameterM,
           drogueCd: calcParams.drogueCd,
           mainDeployAltM: calcParams.mainDeployAltM,
+          launchPressurePa: getEffectiveLaunchPressurePa(calcParams),
         }
       );
 
@@ -1024,7 +1370,12 @@ export function MissionControl({
           const P_MPa_gauge = convertPresToMPa(d.p, calcExpParams.presUnit);
           const P_Pa_gauge = P_MPa_gauge * 1e6;
           
-          const Pa = getAtmosphericPressurePa(calcParams.launchAltitude || 0);
+          const Pa = computeStandardAtmosphere(
+            calcParams.launchAltitude || 0,
+            calcParams.launchTemp,
+            calcParams.launchAltitude || 0,
+            getEffectiveLaunchPressurePa(calcParams)
+          ).pressurePa;
           // Absolute chamber pressure: gauge pressure + atmospheric pressure (never below Pa)
           const P_Pa_abs = Math.max(Pa, P_Pa_gauge + Pa);
           
@@ -1128,119 +1479,358 @@ export function MissionControl({
               {isUpdating ? "..." : t.update_btn || "Actualizar"}
             </Button>
           </CardHeader>
-          <CardContent className="p-3 grid grid-cols-2 gap-x-4 gap-y-1">
-            <NumberInputMC
-              label={t.empty_rocket_mass || "Empty Rocket Mass [kg]"}
-              value={emptyRocketMass}
-              onChange={setEmptyRocketMass}
-              min={0}
-              step="0.1"
-              tooltip={t.empty_rocket_mass_desc}
-            />
-            <NumberInputMC
-              label={t.rocket_diam || "Diameter [mm]"}
-              value={rocketDiameter}
-              onChange={setRocketDiameter}
-              min={1}
-              step="1"
-            />
-            {/* Read-Only Auto-Synced Motor Mass */}
-            <div
-              className="flex items-center justify-between gap-1.5 w-full border-b border-border/80 pb-1 mb-1 px-1.5 py-0.5 bg-muted/25 rounded-sm"
-              title={t.motor_mass_breakdown}
-            >
-              <div className="flex items-center gap-1 min-w-0 flex-1">
-                <Lock className="w-2.5 h-2.5 text-primary shrink-0" />
-                <UiLabel className="text-[10px] sm:text-[11px] text-muted-foreground font-medium leading-tight truncate">
-                  {t.mc_motor_mass || "Motor Mass [kg]"}
-                </UiLabel>
+          <CardContent className="p-3 space-y-3">
+            {/* Section 1: Vehicle & Mass */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-muted-foreground font-semibold px-1">
+                <span className="w-1 h-2.5 rounded-xs bg-primary/70 shrink-0" />
+                <span>{t.mc_sec_vehicle || "Vehicle & Mass"}</span>
               </div>
-              <span className="w-[62px] sm:w-[68px] h-6 flex items-center justify-end text-[11px] sm:text-xs font-mono tabular-nums font-semibold text-primary px-1.5 bg-background rounded-sm border border-border shrink-0">
-                {motorMassKg.toFixed(3)}
-              </span>
-            </div>
-            {/* Read-Only Auto-Synced Propellant Mass */}
-            <div
-              className="flex items-center justify-between gap-1.5 w-full border-b border-border/80 pb-1 mb-1 px-1.5 py-0.5 bg-muted/25 rounded-sm"
-              title={t.auto_from_inputs}
-            >
-              <div className="flex items-center gap-1 min-w-0 flex-1">
-                <Lock className="w-2.5 h-2.5 text-secondary shrink-0" />
-                <UiLabel className="text-[10px] sm:text-[11px] text-muted-foreground font-medium leading-tight truncate">
-                  {t.mc_prop_mass || "Propellant Mass [kg]"}
-                </UiLabel>
-              </div>
-              <span className="w-[62px] sm:w-[68px] h-6 flex items-center justify-end text-[11px] sm:text-xs font-mono tabular-nums font-semibold text-foreground px-1.5 bg-background rounded-sm border border-border shrink-0">
-                {activePropellantMassKg.toFixed(3)}
-              </span>
-            </div>
-            <NumberInputMC
-              label={t.launch_alt || "Launch Altitude [m]"}
-              value={launchAltitude}
-              onChange={setLaunchAltitude}
-              step="1"
-            />
-            <NumberInputMC
-              label={t.launch_temp || "Launch Temp [ºC]"}
-              value={launchTemp}
-              onChange={setLaunchTemp}
-              step="0.1"
-            />
-            <NumberInputMC
-              label={
-                <span className="flex items-center gap-1">
-                  <Ruler className="w-3 h-3 text-primary shrink-0" />
-                  <span>{t.rail_length || "Launch Rail [m]"}</span>
-                </span>
-              }
-              value={railLengthM}
-              onChange={setRailLengthM}
-              min={0.2}
-              max={50}
-              step="0.1"
-              tooltip={t.rail_length_desc}
-            />
-            <NumberInputMC
-              label={
-                <span className="flex items-center gap-1">
-                  <Wind className="w-3 h-3 text-primary shrink-0" />
-                  <span>{t.wind_speed || "Wind at Rail Height [m/s]"}</span>
-                </span>
-              }
-              value={windSpeedMs}
-              onChange={setWindSpeedMs}
-              min={-50}
-              max={50}
-              step="0.5"
-              tooltip={t.wind_speed_desc}
-            />
-            <div className="col-span-2 pt-1.5 border-t border-border/50 mt-1">
-              <NumberInputMC
-                label={
-                  <span className="flex items-center justify-between gap-2 w-full pr-1">
-                    <span className="flex items-center gap-1">
-                      <Compass className="w-3 h-3 text-primary shrink-0" />
-                      <span>{t.flight_path_angle || "Flight Path Angle [º]"}</span>
-                    </span>
-                    <span className="text-[10px] font-mono tabular-nums text-primary font-semibold shrink-0">
-                      {flightPathAngle === 90
-                        ? t.mc_vertical
-                        : `${Number(flightPathAngle).toFixed(1)}º (${(90 - flightPathAngle).toFixed(1)}º ${t.mc_tilt_suffix})`}
-                    </span>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                <NumberInputMC
+                  label={t.empty_rocket_mass || "Empty Rocket Mass [kg]"}
+                  value={emptyRocketMass}
+                  onChange={setEmptyRocketMass}
+                  min={0}
+                  step="0.1"
+                  tooltip={t.empty_rocket_mass_desc}
+                />
+                <NumberInputMC
+                  label={t.rocket_diam || "Diameter [mm]"}
+                  value={rocketDiameter}
+                  onChange={setRocketDiameter}
+                  min={1}
+                  step="1"
+                />
+                {/* Read-Only Auto-Synced Motor Mass */}
+                <div
+                  className="flex items-center justify-between gap-1.5 w-full border-b border-border/80 pb-1 mb-1 px-1.5 py-0.5 bg-muted/25 rounded-sm"
+                  title={t.motor_mass_breakdown}
+                >
+                  <div className="flex items-center gap-1 min-w-0 flex-1">
+                    <Lock className="w-2.5 h-2.5 text-muted-foreground shrink-0" />
+                    <UiLabel className="text-[10px] sm:text-[11px] text-muted-foreground font-medium leading-tight truncate">
+                      {t.mc_motor_mass || "Motor Mass [kg]"}
+                    </UiLabel>
+                  </div>
+                  <span className="w-[62px] sm:w-[68px] h-6 flex items-center justify-end text-[11px] sm:text-xs font-mono tabular-nums font-semibold text-foreground px-1.5 bg-background rounded-sm border border-border shrink-0">
+                    {motorMassKg.toFixed(3)}
                   </span>
-                }
-                value={flightPathAngle}
-                onChange={(val: number) => setFlightPathAngle(val)}
-                min={0}
-                max={90}
-                tooltip={t.flight_path_angle_desc || "Elevación de la rampa respecto a la horizontal (90º = vertical, 87º = 3º de inclinación)"}
-              />
+                </div>
+                {/* Read-Only Auto-Synced Propellant Mass */}
+                <div
+                  className="flex items-center justify-between gap-1.5 w-full border-b border-border/80 pb-1 mb-1 px-1.5 py-0.5 bg-muted/25 rounded-sm"
+                  title={t.auto_from_inputs}
+                >
+                  <div className="flex items-center gap-1 min-w-0 flex-1">
+                    <Lock className="w-2.5 h-2.5 text-muted-foreground shrink-0" />
+                    <UiLabel className="text-[10px] sm:text-[11px] text-muted-foreground font-medium leading-tight truncate">
+                      {t.mc_prop_mass || "Propellant Mass [kg]"}
+                    </UiLabel>
+                  </div>
+                  <span className="w-[62px] sm:w-[68px] h-6 flex items-center justify-end text-[11px] sm:text-xs font-mono tabular-nums font-semibold text-foreground px-1.5 bg-background rounded-sm border border-border shrink-0">
+                    {activePropellantMassKg.toFixed(3)}
+                  </span>
+                </div>
+              </div>
             </div>
-            {/* Recovery / Parachute Configuration */}
-            <div data-tour="mission-recovery-section" className="col-span-2 pt-2 border-t border-border/50 mt-1 space-y-1.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10px] sm:text-[11px] font-semibold text-foreground/90 flex items-center gap-1.5">
-                  <Umbrella className="w-3.5 h-3.5 text-primary shrink-0" />
+
+            {/* Section 2: Environment & Launch Pad */}
+            <div className="pt-2 border-t border-border/60 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-muted-foreground font-semibold px-1">
+                <span className="w-1 h-2.5 rounded-xs bg-primary/70 shrink-0" />
+                <span>{t.mc_sec_env_pad || "Environment & Launch Pad"}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                <NumberInputMC
+                  label={t.launch_alt || "Launch Altitude [m]"}
+                  value={launchAltitude}
+                  onChange={setLaunchAltitude}
+                  step="1"
+                />
+                <NumberInputMC
+                  label={t.launch_temp || "Launch Temp [ºC]"}
+                  value={launchTemp}
+                  onChange={setLaunchTemp}
+                  step="0.1"
+                />
+                {/* Launch Pad Pressure (Auto ISA or Manual with Unit Selector) */}
+                <div
+                  className="col-span-2 flex flex-wrap items-center justify-between gap-2 w-full border-b border-border/80 pb-1.5 mb-1 px-1.5 py-0.5 rounded-sm hover:bg-muted/40 transition-colors"
+                  title={t.mc_pad_pressure_desc}
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <UiLabel className="text-[10px] sm:text-[11px] text-muted-foreground font-medium cursor-help select-none leading-tight">
+                      {t.mc_pad_pressure || "Pad Pressure"}
+                    </UiLabel>
+                    <div className="inline-flex rounded border border-border bg-muted/40 p-0.5 gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUseCustomLaunchPressure(false);
+                          setLaunchPressureHpa(
+                            Number((getAtmosphericPressurePa(launchAltitude) / 100).toFixed(2))
+                          );
+                        }}
+                        className={`px-1.5 py-0.5 text-[9.5px] font-mono rounded-xs transition-colors cursor-pointer ${
+                          !useCustomLaunchPressure
+                            ? "bg-card text-foreground font-semibold shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {t.mc_pad_pressure_auto || "Auto ISA"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!useCustomLaunchPressure) {
+                            setLaunchPressureHpa(
+                              Number((getAtmosphericPressurePa(launchAltitude) / 100).toFixed(2))
+                            );
+                          }
+                          setUseCustomLaunchPressure(true);
+                        }}
+                        className={`px-1.5 py-0.5 text-[9.5px] font-mono rounded-xs transition-colors cursor-pointer ${
+                          useCustomLaunchPressure
+                            ? "bg-primary text-primary-foreground font-semibold"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {t.mc_pad_pressure_manual || "Manual"}
+                      </button>
+                    </div>
+                  </div>
+                  {useCustomLaunchPressure ? (
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      {padPressureUnit !== "hPa" && (
+                        <span className="text-[9.5px] font-mono text-muted-foreground tabular-nums">
+                          ({launchPressureHpa.toFixed(1)} hPa)
+                        </span>
+                      )}
+                      {padPressureUnit === "hPa" && (
+                        <span className="text-[9.5px] font-mono text-muted-foreground tabular-nums">
+                          ({(launchPressureHpa / 10000).toFixed(4)} MPa)
+                        </span>
+                      )}
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={pressureInputDraft}
+                        onFocus={(e) => {
+                          isPressureInputFocusedRef.current = true;
+                          e.target.select();
+                        }}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPressureInputDraft(raw);
+                          const val = parseFloat(raw.replace(",", "."));
+                          if (!isNaN(val) && val > 0) {
+                            setLaunchPressureHpa(pressureUnitToHpa(val, padPressureUnit));
+                          }
+                        }}
+                        onBlur={() => {
+                          isPressureInputFocusedRef.current = false;
+                          const val = parseFloat(pressureInputDraft.replace(",", "."));
+                          const isaHpa = Number((getAtmosphericPressurePa(launchAltitude) / 100).toFixed(2));
+                          const hpaRaw = !isNaN(val) && val > 0 ? pressureUnitToHpa(val, padPressureUnit) : isaHpa;
+                          const clampedHpa = Math.max(250, Math.min(1150, hpaRaw));
+                          setLaunchPressureHpa(clampedHpa);
+                          setPressureInputDraft(formatPressureInUnit(clampedHpa, padPressureUnit));
+                        }}
+                        className="w-[76px] h-6 text-[11px] sm:text-xs py-0 px-1.5 text-right bg-background/90 border border-border/40 text-foreground font-mono font-semibold shadow-2xs rounded outline-none focus:ring-1 focus:ring-primary focus:border-primary"
+                      />
+                      <Select
+                        value={padPressureUnit}
+                        onValueChange={(u) => {
+                          const nextUnit = parsePadPressureUnit(u);
+                          setPadPressureUnit(nextUnit);
+                          setPressureInputDraft(formatPressureInUnit(launchPressureHpa, nextUnit));
+                        }}
+                      >
+                        <SelectTrigger className="h-6 w-[64px] text-[10.5px] font-mono bg-background border-border px-1.5">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {PAD_PRESSURE_UNITS.map((u) => (
+                            <SelectItem key={u} value={u} className="text-xs font-mono">
+                              {u}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] font-mono tabular-nums font-semibold text-foreground px-1.5 py-0.5 bg-muted/30 rounded border border-border/60 shrink-0">
+                      {formatPressureInUnit(getAtmosphericPressurePa(launchAltitude) / 100, padPressureUnit)}{" "}
+                      {padPressureUnit}{" "}
+                      {padPressureUnit !== "hPa" ? (
+                        <span className="text-[9.5px] text-muted-foreground font-normal">
+                          ({(getAtmosphericPressurePa(launchAltitude) / 100).toFixed(1)} hPa)
+                        </span>
+                      ) : (
+                        <span className="text-[9.5px] text-muted-foreground font-normal">
+                          ({(getAtmosphericPressurePa(launchAltitude) / 1e6).toFixed(4)} MPa)
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <NumberInputMC
+                  label={
+                    <span className="flex items-center gap-1">
+                      <Ruler className="w-3 h-3 text-primary shrink-0" />
+                      <span>{t.rail_length || "Launch Rail [m]"}</span>
+                    </span>
+                  }
+                  value={railLengthM}
+                  onChange={setRailLengthM}
+                  min={0.2}
+                  max={50}
+                  step="0.1"
+                  tooltip={t.rail_length_desc}
+                />
+                <NumberInputMC
+                  label={
+                    <span className="flex items-center gap-1">
+                      <Wind className="w-3 h-3 text-primary shrink-0" />
+                      <span>{t.wind_speed || "Wind at Rail Height [m/s]"}</span>
+                    </span>
+                  }
+                  value={windSpeedMs}
+                  onChange={setWindSpeedMs}
+                  min={-50}
+                  max={50}
+                  step="0.5"
+                  tooltip={t.wind_speed_desc}
+                />
+
+                {/* Flight Path Angle + Live Mini Launch Rail Tilt Schematic */}
+                <div className="col-span-2 flex items-center gap-2.5 border-b border-border/80 pb-1.5 mb-0.5 px-1 rounded-sm">
+                  <div className="flex-1 min-w-0">
+                    <NumberInputMC
+                      label={
+                        <span className="flex items-center justify-between gap-2 w-full pr-1">
+                          <span className="flex items-center gap-1">
+                            <Compass className="w-3 h-3 text-primary shrink-0" />
+                            <span>{t.flight_path_angle || "Flight Path Angle [º]"}</span>
+                          </span>
+                          <span className="text-[10px] font-mono tabular-nums text-primary font-semibold shrink-0">
+                            {flightPathAngle === 90
+                              ? t.mc_vertical
+                              : `${Number(flightPathAngle).toFixed(1)}º (${(90 - flightPathAngle).toFixed(1)}º ${t.mc_tilt_suffix})`}
+                          </span>
+                        </span>
+                      }
+                      value={flightPathAngle}
+                      onChange={(val: number) => setFlightPathAngle(val)}
+                      min={0}
+                      max={90}
+                      tooltip={t.flight_path_angle_desc || "Elevación de la rampa respecto a la horizontal (90º = vertical, 87º = 3º de inclinación)"}
+                    />
+                  </div>
+                  <FlightPathSchematic angleDeg={flightPathAngle} />
+                </div>
+
+                {/* Rail Compass Orientation (0° = North clockwise, 0–360°) + Live Compass Schematic */}
+                <div
+                  className="col-span-2 flex items-center justify-between gap-2.5 px-1.5 py-1 rounded-sm hover:bg-muted/40 transition-colors"
+                  title={t.mc_rail_dir_desc}
+                >
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <UiLabel className="text-[10px] sm:text-[11px] text-muted-foreground font-medium cursor-help leading-tight">
+                        {t.mc_rail_dir || "Rail Azimuth (0°=N) [°]"}
+                      </UiLabel>
+                      <span className="text-[10px] font-mono tabular-nums text-red-500 font-semibold shrink-0">
+                        {Math.round(((railAzimuth % 360) + 360) % 360)}°{" "}
+                        {azimuthDegToCardinal(railAzimuth, t.mc_cardinal_w || "W")}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9.5px] text-muted-foreground/85 leading-tight">
+                        {flightPathAngle >= 89.9
+                          ? t.mc_rail_dir_vertical_hint
+                          : t.mc_rail_dir_deg_hint || "Clockwise from North"}
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={railAzimuthDraft}
+                        onFocus={(e) => {
+                          isAzimuthFocusedRef.current = true;
+                          justFocusedAzimuthRef.current = true;
+                          e.target.select();
+                        }}
+                        onMouseUp={(e) => {
+                          if (justFocusedAzimuthRef.current) {
+                            e.preventDefault();
+                            justFocusedAzimuthRef.current = false;
+                          }
+                        }}
+                        onChange={(e) => {
+                          const cleaned = e.target.value.replace(/[º°\s]/g, "");
+                          if (cleaned !== "" && !/^-?\d*[.,]?\d*$/.test(cleaned)) {
+                            return;
+                          }
+                          setRailAzimuthDraft(cleaned);
+                          const normalized = cleaned.replace(",", ".").trim();
+                          if (
+                            normalized !== "" &&
+                            normalized !== "-" &&
+                            normalized !== "."
+                          ) {
+                            const parsed = parseFloat(normalized);
+                            if (!isNaN(parsed)) {
+                              setRailAzimuth(parseRailAzimuth(parsed));
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          isAzimuthFocusedRef.current = false;
+                          const normalized = railAzimuthDraft.replace(",", ".").trim();
+                          const parsed = parseFloat(normalized);
+                          if (
+                            normalized === "" ||
+                            normalized === "-" ||
+                            normalized === "." ||
+                            isNaN(parsed)
+                          ) {
+                            setRailAzimuthDraft(String(railAzimuth));
+                            return;
+                          }
+                          const nextAz = parseRailAzimuth(parsed);
+                          setRailAzimuth(nextAz);
+                          setRailAzimuthDraft(String(nextAz));
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="w-[62px] sm:w-[68px] h-6 text-[11px] sm:text-xs py-0 px-1.5 text-right bg-background/90 border border-border/40 text-foreground font-mono font-semibold shadow-2xs rounded outline-none focus:ring-1 focus:ring-primary focus:border-primary"
+                      />
+                    </div>
+                  </div>
+                  <RailAzimuthCompassSchematic
+                    azimuthDeg={railAzimuth}
+                    westLabel={t.mc_cardinal_w || "W"}
+                    onSelectDeg={(deg) => {
+                      const nextAz = parseRailAzimuth(deg);
+                      setRailAzimuth(nextAz);
+                      setRailAzimuthDraft(String(nextAz));
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section 3: Recovery / Parachute Configuration + Live Schematic */}
+            <div data-tour="mission-recovery-section" className="pt-2 border-t border-border/60 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1.5">
+                  <span className="w-1 h-2.5 rounded-xs bg-primary/70 shrink-0" />
+                  <Umbrella className="w-3 h-3 text-primary shrink-0" />
                   <span>{t.mc_recovery_section || "Recovery System"}</span>
                 </span>
                 <div className="inline-flex rounded border border-border bg-muted/40 p-0.5 gap-0.5">
@@ -1264,6 +1854,11 @@ export function MissionControl({
                   ))}
                 </div>
               </div>
+              <RecoveryModeSchematic
+                mode={recoveryMode}
+                mainDeployAltM={mainDeployAltM}
+                t={t}
+              />
               {recoveryMode !== "none" && (
                 <div className="space-y-1.5 pl-1 border-l-2 border-primary/30">
                   <p className="text-[10px] text-muted-foreground leading-snug px-1">
@@ -1726,8 +2321,12 @@ export function MissionControl({
                         setAeroParsed(null);
                         setAeroFileName("");
                         setAeroDataRaw("");
+                        saveMissionControlAero({ useAeroData: false, aeroFileName: "", aeroDataRaw: "" });
                         setCalcParams(prev => ({ ...prev, useAeroData: false, aeroParsed: null }));
                         setIsAeroModalOpen(false);
+                        if (onParamsApplied) {
+                          setTimeout(() => onParamsApplied(), 0);
+                        }
                       }}
                       className="text-xs text-muted-foreground hover:text-red-500"
                     >
@@ -1746,12 +2345,16 @@ export function MissionControl({
                         size="sm"
                         onClick={() => {
                           setUseAeroData(true);
+                          saveMissionControlAero({ useAeroData: true, aeroFileName, aeroDataRaw });
                           setCalcParams(prev => ({
                             ...prev,
                             useAeroData: true,
                             aeroParsed
                           }));
                           setIsAeroModalOpen(false);
+                          if (onParamsApplied) {
+                            setTimeout(() => onParamsApplied(), 0);
+                          }
                         }}
                         disabled={!aeroParsed || aeroParsed.mach.length === 0}
                         className="text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground"
@@ -2774,6 +3377,44 @@ export function MissionControl({
         ),
         [chartData, isUpdating, expApogee, simApogee, t, activeDynChart, activeMainChart, chartScope, calcParams.recoveryMode, simPrimaryColor, expSecondaryColor, simThrustColor, simAccelColor],
       )}
+
+      {/* Monte Carlo Dispersion Analysis (Step B2) */}
+      <MonteCarloPanel
+        results={results}
+        totalDryMassKg={emptyRocketMass + motorMassKg}
+        rocketDiameterMm={rocketDiameter}
+        launchAltitudeM={launchAltitude}
+        launchTempC={launchTemp}
+        launchPressurePa={getEffectiveLaunchPressurePa({
+          useCustomLaunchPressure,
+          launchPressureHpa: Math.max(
+            250,
+            Math.min(
+              1150,
+              isNaN(launchPressureHpa)
+                ? getAtmosphericPressurePa(launchAltitude) / 100
+                : launchPressureHpa
+            )
+          ),
+        })}
+        machRef={useAeroData && aeroParsed ? aeroParsed.mach : undefined}
+        cdRef={useAeroData && aeroParsed ? aeroParsed.cd : undefined}
+        flightPathAngleDeg={Math.max(0, Math.min(90, isNaN(flightPathAngle) ? 90 : flightPathAngle))}
+        railAzimuth={parseRailAzimuth(railAzimuth)}
+        railLengthM={Math.max(0.2, isNaN(railLengthM) ? 2.0 : railLengthM)}
+        windSpeedMs={isNaN(windSpeedMs) ? 0 : windSpeedMs}
+        recoveryMode={recoveryMode}
+        chuteDiameterM={Math.max(0.1, isNaN(chuteDiameterM) ? 1.5 : chuteDiameterM)}
+        chuteCd={Math.max(0.1, isNaN(chuteCd) ? 1.5 : chuteCd)}
+        drogueDiameterM={Math.max(0.1, isNaN(drogueDiameterM) ? 0.45 : drogueDiameterM)}
+        drogueCd={Math.max(0.1, isNaN(drogueCd) ? 1.5 : drogueCd)}
+        mainDeployAltM={Math.max(10, isNaN(mainDeployAltM) ? 300 : mainDeployAltM)}
+        mcHasPendingChanges={hasChanges}
+        onApplyMcChanges={handleUpdate}
+        primaryColor={simPrimaryColor}
+        secondaryColor={expSecondaryColor}
+        t={t}
+      />
     </div>
   );
 }

@@ -30,6 +30,7 @@ import {
   Layers,
   Plus,
   Save,
+  Search,
   Sparkles,
   Star,
   Trash2,
@@ -56,6 +57,7 @@ import {
   buildOverlaidChartData,
   computeComparisonDelta,
   computeIgnitionZeroOffset,
+  computeStudyApogeeFromSimulation,
   computeStudyMetrics,
   createStudySeriesFromLibraryEntry,
   createStudySeriesFromSimulation,
@@ -166,7 +168,10 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
   }, [savedStudies]);
 
   // Add-source controls
-  const [selectedLibraryId, setSelectedLibraryId] = useState<string>('');
+  const [selectedLibraryIds, setSelectedLibraryIds] = useState<string[]>([]);
+  const [libraryQuery, setLibraryQuery] = useState<string>('');
+  const lastClickedLibraryIdxRef = useRef<number | null>(null);
+  const checkboxShiftClickRef = useRef<boolean>(false);
   const [isDraggingHermes, setIsDraggingHermes] = useState(false);
   const hermesInputRef = useRef<HTMLInputElement>(null);
   const [studyError, setStudyError] = useState<string | null>(null);
@@ -187,17 +192,61 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
   const [showSavedStudiesModal, setShowSavedStudiesModal] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
-  // Keep selectedLibraryId valid
+  // Sanitize selectedLibraryIds when savedSimulations change
   useEffect(() => {
-    if (savedSimulations.length > 0 && !savedSimulations.some((s) => s.id === selectedLibraryId)) {
-      setSelectedLibraryId(savedSimulations[0].id);
-    }
-  }, [savedSimulations, selectedLibraryId]);
+    const validIds = new Set(savedSimulations.map((s) => s.id));
+    setSelectedLibraryIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [savedSimulations]);
 
-  const selectedLibraryEntry = useMemo(
-    () => savedSimulations.find((s) => s.id === selectedLibraryId) || null,
-    [savedSimulations, selectedLibraryId]
-  );
+  const sortedSavedSimulations = useMemo(() => {
+    return [...savedSimulations].sort((a, b) => {
+      const fa = (a.folder || 'General').localeCompare(b.folder || 'General');
+      return fa !== 0 ? fa : a.name.localeCompare(b.name);
+    });
+  }, [savedSimulations]);
+
+  const filteredLibrarySimulations = useMemo(() => {
+    const q = libraryQuery.trim().toLowerCase();
+    if (!q) return sortedSavedSimulations;
+    return sortedSavedSimulations.filter((sim) => {
+      const folder = (sim.folder || 'General').toLowerCase();
+      return (
+        sim.name.toLowerCase().includes(q) ||
+        folder.includes(q) ||
+        `${sim.motor.Dc}x${sim.motor.Lc}`.toLowerCase().includes(q)
+      );
+    });
+  }, [sortedSavedSimulations, libraryQuery]);
+
+  const selectedLibrarySet = useMemo(() => new Set(selectedLibraryIds), [selectedLibraryIds]);
+
+  const handleToggleLibraryItem = (
+    idx: number,
+    id: string,
+    e?: React.MouseEvent
+  ) => {
+    if (e?.shiftKey && lastClickedLibraryIdxRef.current !== null) {
+      const start = Math.min(lastClickedLibraryIdxRef.current, idx);
+      const end = Math.max(lastClickedLibraryIdxRef.current, idx);
+      const rangeIds = filteredLibrarySimulations
+        .slice(start, end + 1)
+        .map((s) => s.id);
+      setSelectedLibraryIds((prev) => {
+        const merged = new Set(prev);
+        rangeIds.forEach((rid) => merged.add(rid));
+        return Array.from(merged);
+      });
+      return;
+    }
+
+    lastClickedLibraryIdxRef.current = idx;
+    setSelectedLibraryIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const expFormatLabel = useMemo(() => {
     switch (expFormat) {
@@ -236,6 +285,7 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
       return;
     }
     const baseName = `${results.summary.motorClass} · ${motor.Dc}x${motor.Lc}`;
+    const maxApogeeM = computeStudyApogeeFromSimulation(results, motor);
     const item = createStudySeriesFromSimulation({
       name: baseName,
       source: 'active',
@@ -246,17 +296,32 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
       grains,
       customPropellants,
       existingSeries: studyState.series,
+      maxApogeeM,
     });
     appendSeriesList([item]);
   };
 
   const handleAddFromLibrary = () => {
     setStudyError(null);
-    const entry = savedSimulations.find((s) => s.id === selectedLibraryId);
-    if (!entry) return;
+    const selectedEntries = sortedSavedSimulations.filter((s) =>
+      selectedLibrarySet.has(s.id)
+    );
+    if (selectedEntries.length === 0) return;
     try {
-      const item = createStudySeriesFromLibraryEntry(entry, customPropellants, studyState.series);
-      appendSeriesList([item]);
+      const workingSeries = [...studyState.series];
+      const newItems: StudySeries[] = [];
+      for (const entry of selectedEntries) {
+        const item = createStudySeriesFromLibraryEntry(
+          entry,
+          customPropellants,
+          workingSeries
+        );
+        newItems.push(item);
+        workingSeries.push(item);
+      }
+      appendSeriesList(newItems);
+      setSelectedLibraryIds([]);
+      lastClickedLibraryIdxRef.current = null;
     } catch {
       setStudyError(t.study_err_exp_parse);
     }
@@ -574,47 +639,140 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
                 )}
               </Button>
 
-              {/* 2. From Library */}
-              <div className="flex items-center gap-1.5">
-                <Select
-                  value={selectedLibraryId}
-                  onValueChange={(v) => {
-                    if (v) setSelectedLibraryId(v);
-                  }}
-                  disabled={savedSimulations.length === 0}
-                >
-                  <SelectTrigger className="h-8 text-xs flex-1 min-w-0 bg-background">
-                    <SelectValue placeholder={t.study_add_library_placeholder}>
-                      <span className="truncate">
-                        {selectedLibraryEntry
-                          ? `${selectedLibraryEntry.name} (${selectedLibraryEntry.motor.Dc}x${selectedLibraryEntry.motor.Lc})`
-                          : t.study_add_library_placeholder}
+              {/* 2. From Library (Multi-select) */}
+              <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-foreground truncate">
+                    {t.study_add_library_placeholder}
+                  </span>
+                  {savedSimulations.length > 0 && (
+                    <div className="flex items-center gap-1 shrink-0 text-[10px] font-mono">
+                      <span className="text-muted-foreground mr-0.5">
+                        {selectedLibraryIds.length}/{savedSimulations.length}
                       </span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent className="bg-card border-border text-foreground max-h-60">
-                    {[...savedSimulations]
-                      .sort((a, b) => {
-                        const fa = (a.folder || 'General').localeCompare(b.folder || 'General');
-                        return fa !== 0 ? fa : a.name.localeCompare(b.name);
-                      })
-                      .map((sim) => (
-                        <SelectItem key={sim.id} value={sim.id} className="text-xs cursor-pointer">
-                          [{sim.folder || 'General'}] {sim.name} ({sim.motor.Dc}×{sim.motor.Lc})
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={!selectedLibraryId || savedSimulations.length === 0}
-                  onClick={handleAddFromLibrary}
-                  className="h-8 px-3 text-xs font-semibold shrink-0 cursor-pointer"
-                >
-                  {t.study_add_library_btn}
-                </Button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedLibraryIds(
+                            filteredLibrarySimulations.map((s) => s.id)
+                          )
+                        }
+                        className="px-1.5 py-0.5 rounded border border-border bg-background hover:bg-accent text-foreground cursor-pointer"
+                      >
+                        {t.study_lib_select_all}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLibraryIds([]);
+                          lastClickedLibraryIdxRef.current = null;
+                        }}
+                        disabled={selectedLibraryIds.length === 0}
+                        className="px-1.5 py-0.5 rounded border border-border bg-background hover:bg-accent disabled:opacity-40 text-foreground cursor-pointer"
+                      >
+                        {t.study_lib_clear_sel}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {savedSimulations.length > 4 && (
+                  <div className="relative">
+                    <Search className="w-3 h-3 text-muted-foreground absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
+                      value={libraryQuery}
+                      onChange={(e) => setLibraryQuery(e.target.value)}
+                      placeholder={t.study_lib_search_placeholder}
+                      className="h-7 pl-6.5 text-[11px] bg-background"
+                    />
+                  </div>
+                )}
+
+                {savedSimulations.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground py-2 text-center">
+                    {t.study_lib_empty}
+                  </p>
+                ) : (
+                  <div className="max-h-44 overflow-y-auto rounded-md border border-border bg-background divide-y divide-border/50">
+                    {filteredLibrarySimulations.map((sim, idx) => {
+                      const isChecked = selectedLibrarySet.has(sim.id);
+                      return (
+                        <div
+                          key={sim.id}
+                          onClick={(e) => handleToggleLibraryItem(idx, sim.id, e)}
+                          className={`flex items-center gap-2 px-2 py-1.5 text-[11px] cursor-pointer select-none transition-colors ${
+                            isChecked
+                              ? 'bg-primary/10 text-foreground'
+                              : 'hover:bg-muted/50 text-foreground'
+                          }`}
+                        >
+                          <Checkbox
+                            checked={isChecked}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (e.shiftKey && lastClickedLibraryIdxRef.current !== null) {
+                                checkboxShiftClickRef.current = true;
+                                handleToggleLibraryItem(idx, sim.id, e);
+                              } else {
+                                checkboxShiftClickRef.current = false;
+                              }
+                            }}
+                            onCheckedChange={() => {
+                              if (checkboxShiftClickRef.current) {
+                                checkboxShiftClickRef.current = false;
+                                return;
+                              }
+                              handleToggleLibraryItem(idx, sim.id);
+                            }}
+                            className="shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium">
+                              <span className="text-muted-foreground font-mono text-[10px] mr-1">
+                                [{sim.folder || 'General'}]
+                              </span>
+                              {sim.name}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0 font-mono text-[9.5px]">
+                            {sim.simulationMode === 'coupled' && (
+                              <span className="px-1 py-0.2 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/30">
+                                Patm(h)
+                              </span>
+                            )}
+                            {sim.temperatureMode === 'variable' && (
+                              <span className="px-1 py-0.2 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                T₀(t)
+                              </span>
+                            )}
+                            <span className="text-muted-foreground">
+                              {sim.motor.Dc}×{sim.motor.Lc}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {savedSimulations.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] text-muted-foreground leading-tight">
+                      {t.study_lib_multi_hint}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={selectedLibraryIds.length === 0}
+                      onClick={handleAddFromLibrary}
+                      className="h-7 px-2.5 text-[11px] font-semibold shrink-0 cursor-pointer"
+                    >
+                      {t.study_lib_add_selected}
+                      {selectedLibraryIds.length > 0 ? ` (${selectedLibraryIds.length})` : ''}
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {/* 3. Multi .hermes Dropzone */}
@@ -757,6 +915,21 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
                           {m?.hasThrust && (
                             <span className="px-1 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
                               F
+                            </span>
+                          )}
+                          {s.simulationMode === 'coupled' && (
+                            <span className="px-1 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/30">
+                              Patm(h)
+                            </span>
+                          )}
+                          {s.temperatureMode === 'variable' && (
+                            <span className="px-1 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                              T₀(t)
+                            </span>
+                          )}
+                          {s.maxApogeeM !== undefined && (
+                            <span className="px-1 py-0.5 rounded bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/30">
+                              h {s.maxApogeeM.toFixed(0)}m
                             </span>
                           )}
                         </div>
@@ -1083,7 +1256,7 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
                             }`}
                           >
                             <td className="py-2 px-3 font-sans">
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span
                                   className="w-2.5 h-2.5 rounded-xs shrink-0"
                                   style={{ backgroundColor: s.color }}
@@ -1092,6 +1265,21 @@ export const StudyPanel: React.FC<StudyPanelProps> = ({
                                 {isRef && (
                                   <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 font-mono text-[9px] font-bold">
                                     {t.study_ref_badge}
+                                  </span>
+                                )}
+                                {s.simulationMode === 'coupled' && (
+                                  <span className="px-1 py-0.2 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/30 font-mono text-[9px]">
+                                    Patm(h)
+                                  </span>
+                                )}
+                                {s.temperatureMode === 'variable' && (
+                                  <span className="px-1 py-0.2 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono text-[9px]">
+                                    T₀(t)
+                                  </span>
+                                )}
+                                {s.maxApogeeM !== undefined && (
+                                  <span className="px-1 py-0.2 rounded bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/30 font-mono text-[9px]">
+                                    {s.maxApogeeM.toFixed(0)}m
                                   </span>
                                 )}
                               </div>

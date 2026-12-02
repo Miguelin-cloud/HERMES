@@ -26,7 +26,9 @@ import {
   GrainInput,
   MotorInput,
   NozzleInput,
+  SimulationMode,
   SimulationResults,
+  TemperatureMode,
 } from '../lib/types';
 import { MotorStructureResult, PadmGoverningLimit } from '../lib/motorStructure';
 import { SavedSimulationEntry, SavedSimulationSummary } from '../hooks/useSimulationStorage';
@@ -76,6 +78,8 @@ interface SimulationModalsProps {
   motor: MotorInput;
   nozzle: NozzleInput;
   grains: GrainInput[];
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
   savedSimulations: SavedSimulationEntry[];
   setSavedSimulations: React.Dispatch<React.SetStateAction<SavedSimulationEntry[]>>;
 
@@ -119,6 +123,8 @@ export const SimulationModals: React.FC<SimulationModalsProps> = ({
   motor,
   nozzle,
   grains,
+  simulationMode,
+  temperatureMode,
   savedSimulations,
   setSavedSimulations,
   showLibraryModal,
@@ -371,7 +377,7 @@ export const SimulationModals: React.FC<SimulationModalsProps> = ({
                     defaultFilenameRef.current ||
                     `HERMES_Results_${motor.Dc}mm`;
                   if (exportFormat === 'csv') {
-                    exportSimulationCsv(results, effectiveFilename, csvDecimalSeparator);
+                    exportSimulationCsv(results, effectiveFilename, csvDecimalSeparator, lang);
                   } else if (exportFormat === 'xlsx') {
                     exportSimulationXlsx({
                       filename: effectiveFilename,
@@ -699,6 +705,8 @@ export const SimulationModals: React.FC<SimulationModalsProps> = ({
                       motor,
                       nozzle,
                       grains,
+                      ...(simulationMode ? { simulationMode } : {}),
+                      ...(temperatureMode ? { temperatureMode } : {}),
                       summary: currentSummary,
                       ...(bundled.length > 0 ? { bundledPropellants: bundled } : {}),
                       ...(bundledCustomGrains.length > 0 ? { bundledCustomGrains } : {}),
@@ -930,6 +938,22 @@ export const SimulationModals: React.FC<SimulationModalsProps> = ({
                                             </span>
                                           </>
                                         )}
+                                        {sim.simulationMode === 'coupled' && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span className="px-1.5 py-0.2 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/30 text-[10px]">
+                                              Patm(h)
+                                            </span>
+                                          </>
+                                        )}
+                                        {sim.temperatureMode === 'variable' && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span className="px-1.5 py-0.2 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px]">
+                                              T₀(t)
+                                            </span>
+                                          </>
+                                        )}
                                         {sim.missionControl && (
                                           <>
                                             <span aria-hidden="true">·</span>
@@ -983,6 +1007,8 @@ export const SimulationModals: React.FC<SimulationModalsProps> = ({
                                             motor: sim.motor,
                                             nozzle: sim.nozzle,
                                             grains: sim.grains,
+                                            simulationMode: sim.simulationMode,
+                                            temperatureMode: sim.temperatureMode,
                                             customPropellants: [
                                               ...customPropellants,
                                               ...(sim.bundledPropellants || []),

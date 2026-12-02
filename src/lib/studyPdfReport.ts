@@ -542,7 +542,15 @@ export function buildStudyPdfDocument(
     const specText =
       s.source === 'experimental'
         ? s.sourceDetail || 'Test stand CSV/XLSX'
-        : [s.motorClass ? `Class ${s.motorClass}` : '', s.propellantSummary, s.chamberSummary, s.nozzleSummary]
+        : [
+            s.motorClass ? `Class ${s.motorClass}` : '',
+            s.propellantSummary,
+            s.chamberSummary,
+            s.nozzleSummary,
+            s.simulationMode === 'coupled' ? 'Patm(h)' : '',
+            s.temperatureMode === 'variable' ? 'T0(t)' : '',
+            s.maxApogeeM !== undefined ? `${s.maxApogeeM.toFixed(0)}m` : '',
+          ]
             .filter(Boolean)
             .join(' · ');
     const channels = [

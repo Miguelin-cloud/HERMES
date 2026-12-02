@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Label as ChartLabel } from 'recharts';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Label as ChartLabel, ReferenceLine } from 'recharts';
 import { ShieldAlert, ShieldCheck, Download } from 'lucide-react';
 import { SimulationResults } from '../lib/types';
 import { MotorStructureResult } from '../lib/motorStructure';
@@ -41,6 +41,7 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
         F_N: Number(Math.max(0, results.F_N[idx] || 0).toFixed(2)),
         E_N: Number(Math.max(0, results.E_N[idx] || 0).toFixed(2)),
         mgra_total: Number((results.mgra_total[idx] || 0).toFixed(3)),
+        T0_K: Number(Math.max(0, results.T0_K?.[idx] ?? 0).toFixed(1)),
       };
       results.grains.forEach((_, gIndex) => {
         pointData[`g${gIndex}_Abc`] = Number((results.grains_Abc?.[gIndex]?.[idx] || 0).toFixed(1));
@@ -69,6 +70,25 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
   const pressureColor = themeColors?.chartPressure || (theme === 'dark' ? '#f43f5e' : '#dc2626');
   const thrustColor = themeColors?.chartThrust || (theme === 'dark' ? '#38bdf8' : '#2563eb');
   const ttiColor = themeColors?.secondary || (theme === 'dark' ? '#06b6d4' : '#0284c7');
+  const tempColor = theme === 'dark' ? '#fb923c' : '#ea580c';
+
+  const hasT0Data = Boolean(results.T0_K && results.T0_K.length > 0);
+  const isVariableTemp = results.effectiveTemperatureMode === 'variable';
+  const isTempFallback =
+    results.temperatureMode === 'variable' && results.effectiveTemperatureMode !== 'variable';
+  const t0NominalK = results.summary.T0_nominal_K ?? 0;
+  const t0EndBurnK = results.summary.T0_end_burn_K ?? 0;
+  const t0MaxK =
+    results.summary.T0_max_K ??
+    (hasT0Data ? Math.max(...(results.T0_K || [0])) : 0);
+  const t0AvgK =
+    results.summary.T0_avg_K ??
+    (hasT0Data
+      ? (() => {
+          const vals = (results.T0_K || []).filter((v) => v > 0);
+          return vals.length > 0 ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+        })()
+      : 0);
 
   const legendStyle = {
     display: 'inline-block',
@@ -104,23 +124,67 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
   return (
     <div className="flex flex-col gap-4 pb-20">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {isOverpressure ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-red-500/60 bg-red-500/12 text-red-600 dark:text-red-300 font-mono text-xs font-semibold tabular-nums">
-            <ShieldAlert className="w-4 h-4 shrink-0" />
-            <span>
-              {t.overpressure_warning} ({results.summary.Pmax_MPa.toFixed(2)} MPa &gt; {t.max_admissible_p}:{' '}
-              {motorStruct.maxAdmissiblePressureMPa.toFixed(2)} MPa · {governingLimitLabel})
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono text-xs font-semibold tabular-nums">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>
-              {t.pressure_safe}: {results.summary.Pmax_MPa.toFixed(2)} / {motorStruct.maxAdmissiblePressureMPa.toFixed(2)} MPa (
-              {((results.summary.Pmax_MPa / Math.max(1e-6, motorStruct.maxAdmissiblePressureMPa)) * 100).toFixed(0)}%) · {governingLimitLabel}
-            </span>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {isOverpressure ? (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-red-500/60 bg-red-500/12 text-red-600 dark:text-red-300 font-mono text-xs font-semibold tabular-nums">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              <span>
+                {t.overpressure_warning} ({results.summary.Pmax_MPa.toFixed(2)} MPa &gt; {t.max_admissible_p}:{' '}
+                {motorStruct.maxAdmissiblePressureMPa.toFixed(2)} MPa · {governingLimitLabel})
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono text-xs font-semibold tabular-nums">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>
+                {t.pressure_safe}: {results.summary.Pmax_MPa.toFixed(2)} / {motorStruct.maxAdmissiblePressureMPa.toFixed(2)} MPa (
+                {((results.summary.Pmax_MPa / Math.max(1e-6, motorStruct.maxAdmissiblePressureMPa)) * 100).toFixed(0)}%) · {governingLimitLabel}
+              </span>
+            </div>
+          )}
+          {results.simulationMode === 'coupled' && (
+            <div
+              className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-mono text-xs font-semibold tabular-nums"
+              title={t.sim_mode_coupled_desc}
+            >
+              <span>{t.sim_mode_coupled}:</span>
+              <span>
+                Patm {(results.Patm_MPa?.[0] ?? results.summary.Patm_max_MPa ?? 0.1013).toFixed(4)} →{' '}
+                {(results.summary.Patm_min_MPa ?? results.Patm_MPa?.[0] ?? 0.1013).toFixed(4)} MPa
+              </span>
+              {results.summary.burnoutAltitude_m !== undefined && (
+                <span>
+                  · {t.sim_mode_burnout_alt}: {results.summary.burnoutAltitude_m.toFixed(1)} m
+                </span>
+              )}
+            </div>
+          )}
+          {isVariableTemp && (
+            <div
+              className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-orange-500/45 bg-orange-500/10 text-orange-700 dark:text-orange-300 font-mono text-xs font-semibold tabular-nums"
+              title={t.temp_mode_variable_desc || 'Coupled open-chamber energy balance & Kirchhoff combustion temperature T0(t)'}
+            >
+              <span>● T₀(t) Kirchhoff:</span>
+              <span>
+                {t0MaxK.toFixed(0)} K max · {t0AvgK.toFixed(0)} K avg
+                {t0NominalK > 0 ? ` · Ref ${t0NominalK.toFixed(0)} K` : ''}
+              </span>
+            </div>
+          )}
+          {isTempFallback && (
+            <div
+              className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-amber-500/50 bg-amber-500/12 text-amber-700 dark:text-amber-300 font-mono text-xs font-semibold"
+              title={t.opt_model_temp_fallback_badge_desc || 'Missing chemical composition data — classic constant T0 applied.'}
+            >
+              <span>
+                ▲ {(t.temp_fallback_banner || 'Classic constant T₀ used (missing composition: {props})').replace(
+                  '{props}',
+                  (results.missingThermoPropellants || []).join(', ') || 'propellant'
+                )}
+              </span>
+            </div>
+          )}
+        </div>
         <Button
           data-tour="export-csv-btn"
           onClick={() => onExport(results)}
@@ -415,6 +479,114 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
           </CardContent>
         </Card>
       </div>
+
+      {isVariableTemp && hasT0Data && (
+        <Card data-tour="temp-chart-card" className="flex flex-col bg-card border-border rounded-lg overflow-hidden">
+          <CardHeader className="py-2 px-3.5 border-b border-border bg-card-header text-card-header-foreground flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-[11px] font-mono font-semibold uppercase tracking-wider text-card-header-foreground flex items-center gap-2">
+              <span className="w-2.5 h-1 rounded-xs shrink-0" style={{ backgroundColor: tempColor }} />
+              <span>{t.temp_vs_time || 'Chamber Temp (T0) vs Time'}</span>
+            </CardTitle>
+            <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono tabular-nums text-muted-foreground">
+              <span>
+                {t.max_temp || 'Max Temp (T0)'}:{' '}
+                <strong className="text-foreground">{t0MaxK.toFixed(1)} K</strong>{' '}
+                <span className="text-[10px]">({(t0MaxK - 273.15).toFixed(0)} °C)</span>
+              </span>
+              <span>
+                {t.avg_temp || 'Avg Temp (T0)'}:{' '}
+                <strong className="text-foreground">{t0AvgK.toFixed(1)} K</strong>{' '}
+                <span className="text-[10px]">({(t0AvgK - 273.15).toFixed(0)} °C)</span>
+              </span>
+              {t0EndBurnK > 0 && (
+                <span>
+                  {t.temp_end_burn || 'Burnout T0'}:{' '}
+                  <strong className="text-foreground">{t0EndBurnK.toFixed(1)} K</strong>
+                </span>
+              )}
+              {t0NominalK > 0 && (
+                <span>
+                  {t.temp_nominal_ref || 'Classic Ref'}:{' '}
+                  <strong className="text-foreground">{t0NominalK.toFixed(1)} K</strong>
+                </span>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="p-0 pt-4 h-[340px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={{ top: 20, right: 40, left: 70, bottom: 75 }}>
+                <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="var(--border)" />
+                <XAxis
+                  dataKey="time"
+                  type="number"
+                  domain={[0, 'dataMax']}
+                  tickCount={10}
+                  tickFormatter={(value) => value.toFixed(2)}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)', fontFamily: 'monospace' }}
+                  height={55}
+                  axisLine={{ stroke: 'var(--border)' }}
+                  tickLine={{ stroke: 'var(--border)' }}
+                >
+                  <ChartLabel
+                    value={t.axis_time}
+                    position="bottom"
+                    offset={0}
+                    fill="var(--muted-foreground)"
+                    style={{ fontSize: '11px', fontFamily: 'monospace', letterSpacing: '1.5px', fontWeight: 600, textAnchor: 'middle' }}
+                  />
+                </XAxis>
+                <YAxis
+                  domain={[0, (dataMax: number) => Math.max(400, Math.ceil(Math.max(dataMax, t0NominalK) * 1.1))]}
+                  tickFormatter={(value) => value.toFixed(0)}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)', fontFamily: 'monospace' }}
+                  width={70}
+                  axisLine={{ stroke: 'var(--border)' }}
+                  tickLine={{ stroke: 'var(--border)' }}
+                >
+                  <ChartLabel
+                    value={t.axis_temp_k || 'Temperature (K)'}
+                    angle={-90}
+                    position="left"
+                    offset={0}
+                    fill="var(--muted-foreground)"
+                    style={{ fontSize: '11px', fontFamily: 'monospace', letterSpacing: '1.5px', fontWeight: 600, textAnchor: 'middle' }}
+                  />
+                </YAxis>
+                <Tooltip
+                  formatter={(value: number) => [`${value.toFixed(1)} K (${(value - 273.15).toFixed(1)} °C)`, 'T0']}
+                  labelFormatter={(lbl) => 'T+ ' + Number(lbl).toFixed(3) + 's'}
+                  contentStyle={tooltipStyle}
+                />
+                <Legend verticalAlign="top" align="right" wrapperStyle={legendStyle} />
+                {t0NominalK > 0 && (
+                  <ReferenceLine
+                    y={t0NominalK}
+                    stroke="#64748b"
+                    strokeDasharray="6 4"
+                    strokeWidth={1.5}
+                    label={{
+                      value: `${t.temp_nominal_ref || 'Classic Ref'}: ${t0NominalK.toFixed(0)} K`,
+                      position: 'insideTopLeft',
+                      fill: '#64748b',
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                    }}
+                  />
+                )}
+                <Line
+                  type="monotone"
+                  dataKey="T0_K"
+                  stroke={tempColor}
+                  dot={false}
+                  strokeWidth={2.2}
+                  isAnimationActive={false}
+                  name="T0 (K)"
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 };

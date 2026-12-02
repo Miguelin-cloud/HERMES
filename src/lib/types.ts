@@ -1,3 +1,9 @@
+import {
+  BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP,
+  PropellantThermochemistry,
+  ThermochemistryMode,
+} from './thermochemistry';
+
 export interface PressureRangeBurnRate {
   id?: string;
   pMin: number; // MPa
@@ -21,6 +27,7 @@ export interface CustomPropellant {
   isCustom?: boolean;
   color?: string;
   description?: string;
+  thermochemistry?: PropellantThermochemistry;
 }
 
 export type CustomGrainLoopKind = 'void' | 'solid';
@@ -139,6 +146,22 @@ export interface NozzleInput {
   etanoz: number;
 }
 
+export type SimulationMode = 'static' | 'coupled';
+export type TemperatureMode = 'constant' | 'variable';
+
+export interface CoupledFlightInputs {
+  dryRocketMassKg: number;
+  rocketDiameterM: number;
+  launchAltitudeM: number;
+  launchTempC: number;
+  launchPressurePa?: number;
+  flightPathAngleDeg: number;
+  railLengthM?: number;
+  windSpeedMs?: number;
+  machRef?: number[];
+  cdRef?: number[];
+}
+
 export interface SimulationInputs {
   motor: MotorInput;
   grains: GrainInput[];
@@ -146,6 +169,9 @@ export interface SimulationInputs {
   customPropellants?: CustomPropellant[];
   customGrainShapes?: CustomGrainShape[];
   geometryQuality?: 'fast' | 'high';
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
+  flightCoupling?: CoupledFlightInputs;
 }
 
 export interface SimulationResults {
@@ -167,6 +193,19 @@ export interface SimulationResults {
   propellantType: number; // Dominant propellant type for visual rendering
   customPropellants?: CustomPropellant[];
   customGrainShapes?: CustomGrainShape[];
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
+  effectiveTemperatureMode?: TemperatureMode;
+  temperatureFallbackReason?: string | null;
+  missingThermoPropellants?: string[];
+  thermochemistrySummary?: Array<{
+    grainIndex: number;
+    propellantName: string;
+    mode: ThermochemistryMode;
+    source: string;
+    deltaHRefJKg?: number;
+    deltaCpRefJKgK?: number;
+  }>;
   
   // Advanced Telemetry & Detailed Analysis Arrays
   Kn?: number[];
@@ -175,6 +214,9 @@ export interface SimulationResults {
   mdot_gen?: number[]; // kg/s
   mdot_noz?: number[]; // kg/s
   Ab_total?: number[]; // mm²
+  T0_K?: number[]; // Chamber gas temperature (K)
+  Patm_MPa?: number[]; // Ambient atmospheric pressure along flight [MPa]
+  flightAltitude_m?: number[]; // Rocket AGL altitude during burn/blowdown [m]
 
   summary: {
     Pmax_MPa: number;
@@ -197,6 +239,13 @@ export interface SimulationResults {
     mdot_max?: number;
     mdot_avg?: number;
     initial_mass_g?: number;
+    T0_max_K?: number;
+    T0_avg_K?: number;
+    T0_nominal_K?: number;
+    T0_end_burn_K?: number;
+    Patm_min_MPa?: number;
+    Patm_max_MPa?: number;
+    burnoutAltitude_m?: number;
   };
 }
 
@@ -219,7 +268,8 @@ export const DEFAULT_PROPELLANTS: CustomPropellant[] = [
       { id: '1-4', pMin: 5.930, pMax: 8.502, a: 17.200, n: -0.148 },
       { id: '1-5', pMin: 8.502, pMax: 11.200, a: 4.775, n: 0.442 }
     ],
-    description: "Nakka Candy Dextrosa con 5 tramos de ajuste experimental"
+    description: "Nakka Candy Dextrosa con 5 tramos de ajuste experimental",
+    thermochemistry: BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP[1],
   },
   { 
     id: 2, 
@@ -239,7 +289,8 @@ export const DEFAULT_PROPELLANTS: CustomPropellant[] = [
       { id: '2-4', pMin: 3.792, pMax: 7.033, a: 3.907, n: 0.535 },
       { id: '2-5', pMin: 7.033, pMax: 10.670, a: 9.653, n: 0.064 }
     ],
-    description: "Nakka Candy Sorbitol con 5 tramos de ajuste experimental"
+    description: "Nakka Candy Sorbitol con 5 tramos de ajuste experimental",
+    thermochemistry: BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP[2],
   },
   { 
     id: 3, 
@@ -255,7 +306,8 @@ export const DEFAULT_PROPELLANTS: CustomPropellant[] = [
     pressureRanges: [
       { id: '3-1', pMin: 0.101, pMax: 12.0, a: 8.3, n: 0.320 }
     ],
-    description: "Candy Sacarosa clásico con coeficiente constante"
+    description: "Candy Sacarosa clásico con coeficiente constante",
+    thermochemistry: BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP[3],
   },
   { 
     id: 4, 
@@ -271,7 +323,8 @@ export const DEFAULT_PROPELLANTS: CustomPropellant[] = [
     pressureRanges: [
       { id: '4-1', pMin: 0.101, pMax: 15.0, a: 2.570, n: 0.371 }
     ],
-    description: "Resina Epoxi RNX-71V de combustión lenta"
+    description: "Resina Epoxi RNX-71V de combustión lenta",
+    thermochemistry: BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP[4],
   },
   { 
     id: 5, 
@@ -287,7 +340,8 @@ export const DEFAULT_PROPELLANTS: CustomPropellant[] = [
     pressureRanges: [
       { id: '5-1', pMin: 0.101, pMax: 15.0, a: 2.570, n: 0.371 }
     ],
-    description: "Resina Epoxi RNX-57 modificada"
+    description: "Resina Epoxi RNX-57 modificada",
+    thermochemistry: BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP[5],
   },
   { 
     id: 6, 
@@ -303,7 +357,8 @@ export const DEFAULT_PROPELLANTS: CustomPropellant[] = [
     pressureRanges: [
       { id: '6-1', pMin: 0.101, pMax: 20.0, a: 2.6650, n: 0.412 }
     ],
-    description: "Composite Perclorato Amónico / HTPB grado Robin"
+    description: "Composite Perclorato Amónico / HTPB grado Robin",
+    thermochemistry: BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP[6],
   },
   { 
     id: 7, 
@@ -319,7 +374,8 @@ export const DEFAULT_PROPELLANTS: CustomPropellant[] = [
     pressureRanges: [
       { id: '7-1', pMin: 0.101, pMax: 20.0, a: 2.7522, n: 0.456 }
     ],
-    description: "Composite Perclorato Amónico / HTPB grado Batman"
+    description: "Composite Perclorato Amónico / HTPB grado Batman",
+    thermochemistry: BUILTIN_PROPELLANT_THERMOCHEMICAL_MAP[7],
   }
 ];
 

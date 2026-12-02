@@ -512,6 +512,7 @@ export function computeNozzleFlowStateFromValues(
   params: {
     timeSec: number;
     P0_MPa: number;
+    Patm_MPa?: number;
     At_mm2: number;
     E_N?: number;
     mdot_noz?: number;
@@ -523,7 +524,12 @@ export function computeNozzleFlowStateFromValues(
   motor?: MotorInput,
   nozzle?: NozzleInput
 ): NozzleFlowState {
-  const Patm_MPa = motor?.Pamb && motor.Pamb > 0 ? motor.Pamb : 0.101325;
+  const Patm_MPa =
+    params.Patm_MPa && params.Patm_MPa > 0
+      ? params.Patm_MPa
+      : motor?.Pamb && motor.Pamb > 0
+        ? motor.Pamb
+        : 0.101325;
   const P0_MPa = Math.max(Patm_MPa, params.P0_MPa);
 
   const Dt0 = nozzle?.Dt0 && nozzle.Dt0 > 0 ? nozzle.Dt0 : 18.8;
@@ -963,6 +969,7 @@ export function computeNozzleFlowState(
     {
       timeSec: tSec,
       P0_MPa: results.P0_MPa?.[idx] ?? 0.101325,
+      Patm_MPa: results.Patm_MPa?.[idx],
       At_mm2: results.At_mm2?.[idx] ?? fallbackAt,
       E_N: results.E_N?.[idx],
       mdot_noz: results.mdot_noz?.[idx],
@@ -1007,8 +1014,11 @@ export function computeNozzleFlowStateAtTime(
 
   const Dt0 = nozzle?.Dt0 && nozzle.Dt0 > 0 ? nozzle.Dt0 : 18.8;
   const fallbackAt = (Math.PI / 4) * Dt0 * Dt0;
-  const Patm = motor?.Pamb && motor.Pamb > 0 ? motor.Pamb : 0.101325;
+  const fallbackPatm = motor?.Pamb && motor.Pamb > 0 ? motor.Pamb : 0.101325;
 
+  const Patm = results.Patm_MPa
+    ? interpolateSeries(results.Patm_MPa, lo, hi, frac, fallbackPatm)
+    : fallbackPatm;
   const P0 = interpolateSeries(results.P0_MPa, lo, hi, frac, Patm);
   const At = interpolateSeries(results.At_mm2, lo, hi, frac, fallbackAt);
   const E_interp = results.E_N ? interpolateSeries(results.E_N, lo, hi, frac, 0) : undefined;
@@ -1018,6 +1028,7 @@ export function computeNozzleFlowStateAtTime(
     {
       timeSec: clampedT,
       P0_MPa: P0,
+      Patm_MPa: Patm,
       At_mm2: At,
       // Recompute E_N dynamically when strictly between discrete steps if shock regime might cross threshold
       E_N: frac < 1e-4 || frac > 1 - 1e-4 ? E_interp : undefined,
@@ -1047,8 +1058,11 @@ export function findOcnWindows(
   const totalSpan = Math.max(0.01, tEnd - t0);
 
   const probe = computeNozzleFlowState(results, Math.min(1, tArr.length - 1), motor, nozzle);
+  const probeTail = computeNozzleFlowState(results, Math.max(0, tArr.length - 1), motor, nozzle);
   const pExitShock = probe.P_exit_shock_MPa;
   const pChoke = probe.P_choke_MPa;
+  const pExitShockTail = probeTail.P_exit_shock_MPa;
+  const pChokeTail = probeTail.P_choke_MPa;
 
   // Locate peak pressure index to split ignition vs tail-off
   let peakIdx = 0;
@@ -1103,13 +1117,13 @@ export function findOcnWindows(
     const pB = results.P0_MPa[i + 1];
     const tA = tArr[i];
     const tB = tArr[i + 1];
-    if (pA >= pExitShock && pB <= pExitShock) {
-      const f = (pExitShock - pA) / (pB - pA || -1e-9);
+    if (pA >= pExitShockTail && pB <= pExitShockTail) {
+      const f = (pExitShockTail - pA) / (pB - pA || -1e-9);
       tailStart = tA + f * (tB - tA);
       hasTailOcn = true;
     }
-    if (pA >= pChoke && pB <= pChoke) {
-      const f = (pChoke - pA) / (pB - pA || -1e-9);
+    if (pA >= pChokeTail && pB <= pChokeTail) {
+      const f = (pChokeTail - pA) / (pB - pA || -1e-9);
       tailEnd = tA + f * (tB - tA);
       hasTailOcn = true;
     }

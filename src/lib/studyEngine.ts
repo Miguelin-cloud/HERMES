@@ -1,15 +1,19 @@
 import * as XLSX from 'xlsx';
 import { runSimulation } from './simulator';
-import { normalizeMotorWithStructure } from './motorStructure';
+import { calculateApogee } from './apogee';
+import { calculateMotorStructure, normalizeMotorWithStructure } from './motorStructure';
 import { parseAndValidateHermesFile, resolveImportedCustomGrains, resolveImportedPropellants } from './hermesFile';
 import { SavedSimulationEntry } from '../hooks/useSimulationStorage';
 import {
+  CoupledFlightInputs,
   CustomGrainShape,
   CustomPropellant,
   GrainInput,
   MotorInput,
   NozzleInput,
+  SimulationMode,
   SimulationResults,
+  TemperatureMode,
   getPropellantData,
 } from './types';
 import { loadCustomGrainsFromStorage } from '../lib/grains';
@@ -19,7 +23,14 @@ import {
   StudyThrustModel,
   pickNextStudyColor,
 } from './studyStorage';
-import { ExpDataType } from './missionControlStorage';
+import {
+  ExpDataType,
+  MissionControlSnapshot,
+  getEffectiveLaunchPressurePa,
+  loadMissionControlAero,
+  loadSavedMissionControlParams,
+  parseAeroDataRaw,
+} from './missionControlStorage';
 
 export interface StudySeriesMetrics {
   id: string;
@@ -136,6 +147,51 @@ function summarizeMotorConfig(
   };
 }
 
+export function computeStudyApogeeFromSimulation(
+  results: SimulationResults,
+  motor: MotorInput,
+  missionControl?: MissionControlSnapshot
+): number | undefined {
+  if (!results || !results.t || results.t.length < 2) return undefined;
+  try {
+    const normMotor = normalizeMotorWithStructure(motor);
+    const motorStruct = calculateMotorStructure(normMotor);
+    const mcParams = missionControl?.params ?? loadSavedMissionControlParams();
+    const mcAero = missionControl?.aerodynamics ?? loadMissionControlAero();
+    const aeroParsed = parseAeroDataRaw(mcAero.useAeroData, mcAero.aeroDataRaw);
+    const totalDryMass = Math.max(0.05, (mcParams.emptyRocketMass || 0) + motorStruct.motorMassKg);
+    const diamM = Math.max(0.02, (mcParams.rocketDiameter || motorStruct.outerDiameterMm) / 1000);
+    const launchPressurePa = getEffectiveLaunchPressurePa(mcParams);
+    const apo = calculateApogee(
+      results.t,
+      results.E_N,
+      results.mgra_total.map((mg) => mg + totalDryMass),
+      totalDryMass,
+      diamM,
+      mcParams.launchAltitude,
+      mcParams.launchTemp,
+      aeroParsed?.mach,
+      aeroParsed?.cd,
+      mcParams.flightPathAngle,
+      {
+        railLengthM: mcParams.railLengthM,
+        windSpeedMs: mcParams.windSpeedMs,
+        recoveryMode: mcParams.recoveryMode,
+        chuteDiameterM: mcParams.chuteDiameterM,
+        chuteCd: mcParams.chuteCd,
+        drogueDiameterM: mcParams.drogueDiameterM,
+        drogueCd: mcParams.drogueCd,
+        mainDeployAltM: mcParams.mainDeployAltM,
+        launchPressurePa,
+        summaryOnly: true,
+      }
+    );
+    return Number.isFinite(apo.maxApogee) && apo.maxApogee > 0 ? apo.maxApogee : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createStudySeriesFromSimulation(opts: {
   name: string;
   source: Exclude<StudySeriesSource, 'experimental'>;
@@ -146,6 +202,7 @@ export function createStudySeriesFromSimulation(opts: {
   grains: GrainInput[];
   customPropellants: CustomPropellant[];
   existingSeries: StudySeries[];
+  maxApogeeM?: number;
 }): StudySeries {
   const { results, motor, nozzle, grains, customPropellants } = opts;
   const meta = summarizeMotorConfig(motor, nozzle, grains, customPropellants);
@@ -170,6 +227,11 @@ export function createStudySeriesFromSimulation(opts: {
     propellantSummary: meta.propSummary,
     nozzleSummary: meta.nozzleSummary,
     chamberSummary: meta.chamberSummary,
+    simulationMode: results.simulationMode,
+    temperatureMode: results.effectiveTemperatureMode,
+    ...(opts.maxApogeeM !== undefined && Number.isFinite(opts.maxApogeeM)
+      ? { maxApogeeM: opts.maxApogeeM }
+      : {}),
     addedAt: Date.now(),
   };
 }
@@ -186,6 +248,9 @@ export function runBackgroundSimulationForStudy(opts: {
   localCustomPropellants: CustomPropellant[];
   localCustomGrains?: CustomGrainShape[];
   existingSeries: StudySeries[];
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
+  missionControl?: MissionControlSnapshot;
 }): StudySeries {
   const resolvedProps = resolveImportedPropellants(
     opts.bundledPropellants || [],
@@ -198,13 +263,39 @@ export function runBackgroundSimulationForStudy(opts: {
     opts.localCustomGrains || loadCustomGrainsFromStorage()
   );
   const normMotor = normalizeMotorWithStructure(opts.motor);
+  const motorStruct = calculateMotorStructure(normMotor);
+  const mcParams = opts.missionControl?.params ?? loadSavedMissionControlParams();
+  const mcAero = opts.missionControl?.aerodynamics ?? loadMissionControlAero();
+  const aeroParsed = parseAeroDataRaw(mcAero.useAeroData, mcAero.aeroDataRaw);
+
+  const flightCoupling: CoupledFlightInputs | undefined =
+    opts.simulationMode === 'coupled'
+      ? {
+          dryRocketMassKg: Math.max(0.05, (mcParams.emptyRocketMass || 0) + motorStruct.motorMassKg),
+          rocketDiameterM: Math.max(0.02, (mcParams.rocketDiameter || motorStruct.outerDiameterMm) / 1000),
+          launchAltitudeM: mcParams.launchAltitude,
+          launchTempC: mcParams.launchTemp,
+          launchPressurePa: getEffectiveLaunchPressurePa(mcParams),
+          flightPathAngleDeg: mcParams.flightPathAngle,
+          railLengthM: mcParams.railLengthM,
+          windSpeedMs: mcParams.windSpeedMs,
+          machRef: aeroParsed?.mach,
+          cdRef: aeroParsed?.cd,
+        }
+      : undefined;
+
   const res = runSimulation({
     motor: normMotor,
     nozzle: opts.nozzle,
     grains: resolvedGrains.remappedGrains,
     customPropellants: resolvedProps.nextCustomPropellants,
     customGrainShapes: resolvedGrains.nextCustomGrains,
+    ...(opts.simulationMode ? { simulationMode: opts.simulationMode } : {}),
+    ...(opts.temperatureMode ? { temperatureMode: opts.temperatureMode } : {}),
+    ...(flightCoupling ? { flightCoupling } : {}),
   });
+
+  const maxApogeeM = computeStudyApogeeFromSimulation(res, normMotor, opts.missionControl);
 
   return createStudySeriesFromSimulation({
     name: opts.name,
@@ -216,6 +307,7 @@ export function runBackgroundSimulationForStudy(opts: {
     grains: resolvedGrains.remappedGrains,
     customPropellants: resolvedProps.nextCustomPropellants,
     existingSeries: opts.existingSeries,
+    maxApogeeM,
   });
 }
 
@@ -235,6 +327,9 @@ export function createStudySeriesFromLibraryEntry(
     bundledCustomGrains: entry.bundledCustomGrains,
     localCustomPropellants,
     existingSeries,
+    simulationMode: entry.simulationMode,
+    temperatureMode: entry.temperatureMode,
+    missionControl: entry.missionControl,
   });
 }
 
@@ -277,6 +372,9 @@ export async function importHermesFilesIntoStudy(
           bundledCustomGrains: pkg.inputs.bundledCustomGrains,
           localCustomPropellants,
           existingSeries: workingList,
+          simulationMode: pkg.inputs.simulationMode,
+          temperatureMode: pkg.inputs.temperatureMode,
+          missionControl: pkg.missionControl,
         });
         added.push(simSeries);
         workingList.push(simSeries);

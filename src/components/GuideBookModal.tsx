@@ -246,24 +246,28 @@ export function GuideBookModal({
           'Dimensiona la camera (Dc, Lc, G*, kv, ηc, dt, Pamb), valuta la Padm governante (parete Lamé vs bulloni radiali), liner, inibitore, gola Dt0, espansione Ds e 6 modelli di erosione/scorie.',
         bulletPointsEs: [
           'Cámara: Dc, Lc, erosividad (G*, kv), eficiencia de combustión ηc, paso dt y presión ambiente Pamb.',
+          'Modelos físicos opcionales (activar/desactivar en Inputs): acoplamiento atmosférico Patm(h) en vuelo y temperatura variable T₀(t) en cámara.',
           'Estructura: espesor, Aluminio 6082-T6 / Acero AISI 304 / personalizado, Factor de Seguridad y unión atornillada.',
           'Liner térmico, inhibidor radial de grano (2 mm), comprobación de holgura y sincronización de masa.',
           'Tobera: Dt0, Ds, semiángulo α, rendimiento ηnoz y 6 modelos dinámicos de erosión o escoria.'
         ],
         bulletPointsEn: [
           'Chamber: Dc, Lc, erosive burning (G*, kv), combustion efficiency ηc, dt step, and ambient Pamb.',
+          'Optional physics models (toggle in Inputs): coupled flight atmospheric Patm(h) and variable chamber temperature T₀(t).',
           'Structure: wall thickness, Al 6082-T6 / AISI 304 / custom, Safety Factor, and bolted closure check.',
           'Thermal liner, radial grain inhibitor (2 mm), fit clearance check, and motor mass sync.',
           'Nozzle: Dt0, Ds, half-angle α, efficiency ηnoz, and 6 dynamic throat erosion or slag models.'
         ],
         bulletPointsFr: [
           'Chambre : Dc, Lc, combustion érosive (G*, kv), rendement ηc, pas dt et pression ambiante Pamb.',
+          'Modèles physiques optionnels (activer/désactiver dans Entrées) : couplage atmosphérique Patm(h) et température variable T₀(t).',
           'Structure : épaisseur, Al 6082-T6 / AISI 304 / personnalisé, Facteur de Sécurité et fermeture boulonnée.',
           'Liner thermique, inhibiteur radial (2 mm), contrôle du jeu et synchronisation de masse.',
           'Tuyère : Dt0, Ds, demi-angle α, rendement ηnoz et 6 modèles dynamiques d’érosion ou scories.'
         ],
         bulletPointsIt: [
           'Camera: Dc, Lc, combustione erosiva (G*, kv), efficienza ηc, passo dt e pressione ambiente Pamb.',
+          'Modelli fisici opzionali (attiva/disattiva in Dati): accoppiamento atmosferico Patm(h) e temperatura variabile T₀(t).',
           'Struttura: spessore, Al 6082-T6 / AISI 304 / personalizzato, Fattore di Sicurezza e chiusura a bulloni.',
           'Liner termico, inibitore radiale (2 mm), controllo del gioco e sincronizzazione della massa.',
           'Ugello: Dt0, Ds, semiangolo α, efficienza ηnoz e 6 modelli dinamici di erosione o scorie.'
@@ -281,41 +285,41 @@ export function GuideBookModal({
         difficulty: 'intermediate',
         estimatedMinutes: 4,
         icon: Flame,
-        titleEs: 'Química, Saint-Robert (r = a·Pⁿ) y Equilibrio Saint-Venant',
-        titleEn: 'Propellant Chemistry, Saint-Robert & Saint-Venant Equilibrium',
-        titleFr: 'Chimie des Propergols, Saint-Robert & Saint-Venant',
-        titleIt: 'Chimica, Saint-Robert e Equilibrio Saint-Venant',
+        titleEs: 'Química, Saint-Robert (r = a·Pⁿ), Reactivos/Productos y Equilibrio',
+        titleEn: 'Propellant Chemistry, Saint-Robert, Stoichiometry & Equilibrium',
+        titleFr: 'Chimie des Propergols, Saint-Robert, Stœchiométrie & Équilibre',
+        titleIt: 'Chimica, Saint-Robert, Stechiometria ed Equilibrio',
         summaryEs:
-          'Asigna propulsantes distintos por segmento, comprende los parámetros termoquímicos (ρ, T₀, γ, M, c*), el papel crítico de n < 1 en Saint-Robert y cómo la garganta sónica fija la presión de cámara.',
+          'Asigna propulsantes distintos por segmento, consulta la lista fija de reactivos y productos verificados (KNDX, KNSO, KNSU, Reliant Robin, Risky Batman) para T₀(t) variable opcional o comprueba cuándo se aplica el método clásico de T₀ constante.',
         summaryEn:
-          'Assign distinct propellants per segment, understand thermochemical constants (ρ, T₀, γ, M, c*), why n < 1 is mandatory in Saint-Robert, and how choked nozzle flow sets chamber pressure.',
+          'Assign distinct propellants per segment, inspect the fixed verified reactants & products tables (KNDX, KNSO, KNSU, Reliant Robin, Risky Batman) used for optional variable T₀(t), or see when classic constant T₀ applies.',
         summaryFr:
-          'Assignez des propergols par bloc, comprenez les constantes thermochimiques (ρ, T₀, γ, M, c*), le rôle critique de n < 1 et l’équilibre par col sonique.',
+          'Assignez des propergols par bloc, consultez les tableaux fixes de réactifs/produits vérifiés pour T₀(t) variable optionnel et voyez quand la méthode classique T₀ constante s’applique.',
         summaryIt:
-          'Assegna propellenti per segmento, comprendi le costanti termochimiche (ρ, T₀, γ, M, c*), perché n < 1 è vitale in Saint-Robert e l’equilibrio in gola sonica.',
+          'Assegna propellenti per segmento, consulta le tabelle fisse di reagenti e prodotti verificati per la T₀(t) variabile opzionale o verifica quando si applica la T₀ costante classica.',
         bulletPointsEs: [
           'Asignación independiente de propulsante por bloque (estándar o de tu biblioteca local).',
           'Propiedades termoquímicas: densidad ρ, temperatura adiabática T₀, razón γ, masa molar M y c*.',
-          'Ley de Vieille / Saint-Robert por tramos de presión y criterio de estabilidad balística (n < 1).',
-          'Balance instantáneo entre gas generado por Ab y descarga sónica por At (Saint-Venant).'
+          'Composición opcional para T₀(t): los propulsantes estándar verificados muestran su tabla fija de reactivos, productos, ΔH°r y Cp; si faltan datos (RNX) se avisa y usa T₀ constante.',
+          'Ley de Vieille / Saint-Robert por tramos de presión, criterio de estabilidad (n < 1) y equilibrio sónico Saint-Venant.'
         ],
         bulletPointsEn: [
           'Per-grain propellant assignment (built-in standard or custom library formulas).',
           'Thermochemical constants: density ρ, flame temperature T₀, gamma γ, molar mass M, and c*.',
-          'Piecewise Saint-Robert / Vieille burn law and ballistic stability rule (n < 1).',
-          'Instantaneous balance between mass generated across Ab and sonic discharge through At.'
+          'Optional T₀(t) chemistry: verified standard fuels display fixed Reactants & Products tables (ΔH°r, Cp); missing formulas (RNX) warn and fall back cleanly to constant T₀.',
+          'Piecewise Saint-Robert / Vieille burn law (n < 1) and choked Saint-Venant nozzle equilibrium.'
         ],
         bulletPointsFr: [
           'Affectation du propergol par bloc (standard ou personnalisé depuis votre bibliothèque).',
           'Propriétés thermochimiques : densité ρ, température T₀, gamma γ, masse molaire M et c*.',
-          'Loi de Saint-Robert par intervalles de pression et critère de stabilité (n < 1).',
-          'Équilibre instantané entre gaz générés sur Ab et débit sonique au col At.'
+          'Composition optionnelle T₀(t) : les propergols vérifiés affichent réactifs, produits, ΔH°r et Cp fixes ; sans données (RNX), retour automatique à T₀ constante.',
+          'Loi de Saint-Robert par intervalles (n < 1) et équilibre sonique de Saint-Venant.'
         ],
         bulletPointsIt: [
           'Assegnazione indipendente per grano (propellenti standard o personalizzati in libreria).',
           'Proprietà termochimiche: densità ρ, temperatura T₀, gamma γ, massa molare M e c*.',
-          'Legge di Saint-Robert a tratti di pressione e criterio di stabilità balistica (n < 1).',
-          'Bilancio istantaneo tra gas generato su Ab e scarico sonico attraverso la gola At.'
+          'Composizione opzionale per T₀(t): i propellenti verificati mostrano tabelle fisse di reagenti, prodotti, ΔH°r e Cp; se assente (RNX), fallback automatico a T₀ costante.',
+          'Legge di Saint-Robert a tratti (n < 1) ed equilibrio sonico di Saint-Venant.'
         ],
         presetLabelEs: 'Cargar APCP K-Class',
         presetLabelEn: 'Load APCP K-Class',
@@ -328,43 +332,43 @@ export function GuideBookModal({
         tourSequenceId: 'tour_create_propellant',
         category: 'propellant',
         difficulty: 'intermediate',
-        estimatedMinutes: 4,
+        estimatedMinutes: 5,
         icon: Beaker,
-        titleEs: 'Gestor de Propulsantes Personalizados (Tabla r(P) por Tramos)',
-        titleEn: 'Custom Propellant Manager (Piecewise r(P) Table)',
-        titleFr: 'Gestionnaire de Propergols Personnalisés (Table r(P))',
-        titleIt: 'Gestore Propellenti Personalizzati (Tabella r(P) a Tratti)',
+        titleEs: 'Gestor de Propulsantes: Tabla r(P) y Composición Opcional para T₀(t)',
+        titleEn: 'Propellant Manager: r(P) Table & Optional Composition for T₀(t)',
+        titleFr: 'Gestionnaire de Propergols : Table r(P) & Composition Optionnelle T₀(t)',
+        titleIt: 'Gestore Propellenti: Tabella r(P) e Composizione Opzionale T₀(t)',
         summaryEs:
-          'Localiza el botón "Química de Propelente" en Inputs, explora o duplica fórmulas existentes, define ρ, T₀, γ, M, añade intervalos [Pmin–Pmax] con (a, n), revisa la curva r(P) en vivo y guárdalos en el navegador y en archivos .hrms.',
+          'Abre "Química de Propelente", consulta reactivos/productos fijos de propulsores estándar, define ρ, T₀, γ, M, intervalos r(P) y —de forma totalmente opcional— añade reactivos/productos o ΔH°r/ΔCp para habilitar el cálculo avanzado de T₀(t) variable.',
         summaryEn:
-          'Locate "Propellant Chemistry" on Inputs, inspect or clone existing formulas, set ρ, T₀, γ, M, define piecewise [Pmin–Pmax] intervals with (a, n), inspect the live r(P) chart, and persist locally or inside .hrms files.',
+          'Open "Propellant Chemistry", inspect fixed reactants/products on built-in propellants, define ρ, T₀, γ, M, piecewise r(P) ranges, and —optionally— enter reactants/products or ΔH°r/ΔCp to enable variable T₀(t).',
         summaryFr:
-          'Trouvez "Chimie Propergol" dans Inputs, clonez ou créez une formule, définissez ρ, T₀, γ, M, saisissez les intervalles [Pmin–Pmax], visualisez r(P) et sauvegardez localement ou en .hrms.',
+          'Ouvrez "Chimie Propergol", consultez réactifs/produits fixes, définissez ρ, T₀, γ, M, paliers r(P) et —en option— la stœchiométrie ou ΔH°r/ΔCp pour activer T₀(t) variable.',
         summaryIt:
-          'Trova "Chimica Propellente" in Inputs, ispeziona o clona formule, imposta ρ, T₀, γ, M, definisci intervalli [Pmin–Pmax], controlla la curva r(P) e salva in locale o nei file .hrms.',
+          'Apri "Chimica Propellente", consulta reagenti/prodotti fissi, imposta ρ, T₀, γ, M, intervalli r(P) e —in modo opzionale— aggiungi reagenti/prodotti o ΔH°r/ΔCp per abilitare la T₀(t) variabile.',
         bulletPointsEs: [
-          'Acceso directo desde la cabecera Química de Propelente o desde cada bloque de grano.',
-          'Creación desde cero o duplicación de formulaciones KNSU, KNDX, APCP y más.',
-          'Tabla multipunto [Pmin–Pmax] con coeficientes a y exponentes n y gráfico r(P) en tiempo real.',
-          'Guardado persistente en el navegador y exportación automática dentro del paquete .hrms.'
+          'Catálogo estándar: muestra la tabla fija de reactivos y productos en KNDX, KNSO, KNSU, Reliant Robin y Risky Batman.',
+          'Editor personalizado: tras los valores termodinámicos y tabla r(P) por tramos, incluye un apartado opcional de Composición Química.',
+          'Tres modos químicos opcionales: Estequiometría (reactivos + productos con balance de masa), Constantes directas (ΔH°r, ΔCp) o Sin composición (T₀ clásico).',
+          'Si creas un propulsor sin composición y activas T₀(t) variable, HERMES muestra aviso y aplica el método clásico de T₀ constante.'
         ],
         bulletPointsEn: [
-          'Direct launch from the Propellant Chemistry header button or individual grain cards.',
-          'Create from scratch or clone built-in KNSU, KNDX, APCP, and composite formulas.',
-          'Multi-interval [Pmin–Pmax] table for (a, n) paired with a real-time r(P) plot.',
-          'Persistent browser storage plus automatic bundling inside exported .hrms projects.'
+          'Standard catalog: displays fixed Reactants & Products tables on KNDX, KNSO, KNSU, Reliant Robin, and Risky Batman.',
+          'Custom editor: below thermodynamics and piecewise r(P) intervals, includes an optional Chemical Composition section.',
+          'Three optional chemistry modes: Stoichiometry (reactants & products with mass balance check), Direct ΔH°r/ΔCp, or No composition (classic constant T₀).',
+          'If a custom propellant has no composition data while variable T₀(t) is enabled, HERMES warns and safely applies classic constant T₀.'
         ],
         bulletPointsFr: [
-          'Accès direct depuis l’en-tête Chimie Propergol ou chaque carte de grain.',
-          'Création complète ou duplication des formules KNSU, KNDX, APCP.',
-          'Tableau multi-intervalles [Pmin–Pmax] (a, n) avec courbe r(P) en temps réel.',
-          'Sauvegarde persistante dans le navigateur et inclusion automatique dans les fichiers .hrms.'
+          'Catalogue standard : affiche les tableaux fixes Réactifs & Produits pour KNDX, KNSO, KNSU, Reliant Robin et Risky Batman.',
+          'Éditeur : inclut une section optionnelle Composition Chimique sous la table r(P).',
+          'Trois modes optionnels : Stœchiométrie (bilan massique vérifié), Constantes directes (ΔH°r, ΔCp) ou Sans composition (T₀ constante).',
+          'Sans données chimiques avec T₀(t) actif, HERMES avertit et utilise la méthode classique à T₀ constante.'
         ],
         bulletPointsIt: [
-          'Accesso diretto dall’intestazione Chimica Propellente o dalle schede dei grani.',
-          'Creazione da zero o clonazione di formule KNSU, KNDX ed APCP.',
-          'Tabella multi-intervallo [Pmin–Pmax] (a, n) con grafico r(P) dal vivo.',
-          'Salvataggio persistente nel browser e inclusione automatica nei progetti .hrms.'
+          'Catalogo standard: mostra tabelle fisse di Reagenti e Prodotti per KNDX, KNSO, KNSU, Reliant Robin e Risky Batman.',
+          'Editor: sotto la tabella r(P) include una sezione opzionale di Composizione Chimica.',
+          'Tre modalità opzionali: Stechiometria (con controllo bilancio di massa), Costanti dirette (ΔH°r, ΔCp) o Nessuna composizione (T₀ costante).',
+          'Se un propellente è privo di dati chimici con T₀(t) attivo, HERMES avvisa e usa automaticamente il metodo classico T₀ costante.'
         ]
       },
       {
@@ -420,41 +424,41 @@ export function GuideBookModal({
         estimatedMinutes: 4,
         requiresResults: true,
         icon: Activity,
-        titleEs: 'Análisis Detallado: Áreas, Kn, Tasa r(t) y Flujos M*',
-        titleEn: 'Detailed Analysis: Burn Areas, Kn, Burn Rate & Mass Flux',
-        titleFr: 'Analyse Détaillée : Surfaces, Kn, Vitesse r(t) & Débits M*',
-        titleIt: 'Analisi Dettagliata: Aree, Kn, Velocità r(t) e Flussi M*',
+        titleEs: 'Análisis Detallado: Áreas, Kn, r(t), Flujos y Temp. T₀(t)',
+        titleEn: 'Detailed Analysis: Areas, Kn, Burn Rate, Mass Flow & Temp T₀(t)',
+        titleFr: 'Analyse Détaillée : Surfaces, Kn, r(t), Débits & Temp. T₀(t)',
+        titleIt: 'Analisi Dettagliata: Aree, Kn, r(t), Flussi e Temp. T₀(t)',
         summaryEs:
-          'Explora las 4 sub-pestañas de balística interna dentro de Detailed Analysis: evolución de áreas por grano, ratio de Klemmung Kn, tasa de quemado base vs erosiva y flujos másicos/Mach en el puerto. Requiere pulsar SIMULAR antes.',
+          'Explora las 5 sub-pestañas de balística interna dentro de Detailed Analysis: áreas por grano, ratio Kn, tasa r(t), flujos másicos y evolución térmica T₀(t) con desglose termoquímico. Requiere pulsar SIMULAR antes.',
         summaryEn:
-          'Explore all 4 internal ballistics sub-tabs in Detailed Analysis: per-grain burn area decomposition, Kn Klemmung ratio, base vs erosive burn rate, and port mass flux/Mach numbers. Requires SIMULATE first.',
+          'Explore all 5 internal ballistics sub-tabs in Detailed Analysis: per-grain burn area, Kn ratio, burn rate r(t), mass flux/Mach, and chamber temperature T₀(t) with thermochemistry breakdown. Requires SIMULATE first.',
         summaryFr:
-          'Explorez les 4 sous-onglets de balistique interne : surfaces par bloc, ratio Kn, vitesse de combustion de base vs érosive et flux massiques/Mach. Nécessite SIMULER d’abord.',
+          'Explorez les 5 sous-onglets de balistique interne : surfaces par bloc, ratio Kn, vitesse r(t), débits massiques/Mach et température de chambre T₀(t). Nécessite SIMULER d’abord.',
         summaryIt:
-          'Esplora le 4 sotto-schede di balistica interna: scomposizione aree per grano, rapporto Kn, velocità di combustione base vs erosiva e flussi massici/Mach. Richiede SIMULA prima.',
+          'Esplora le 5 sotto-schede di balistica interna: aree per grano, rapporto Kn, velocità r(t), flussi massici/Mach e temperatura in camera T₀(t). Richiede SIMULA prima.',
         bulletPointsEs: [
           'Sub-pestaña Áreas de Quemado: contribución individual de cada grano y progresividad/regresividad.',
           'Sub-pestaña Ratio Kn: relación Ab / At instantánea para evitar apagados o picos peligrosos.',
-          'Sub-pestaña Tasa de Quemado: separación entre r₀(P) Saint-Robert y aumento erosivo Lenoir-Robillard.',
-          'Sub-pestaña Flujos Másicos + Teoría: G, velocidad de gases, Mach en puerto y fórmulas matemáticas.'
+          'Sub-pestaña Tasa de Quemado y Flujos Másicos: r₀(P) vs erosión, caudal generado/tobera y Mach.',
+          'Sub-pestaña Temp. Cámara (T₀): evolución T₀(t) durante quemado y vaciado, referencia clásica y cobertura termoquímica por grano.'
         ],
         bulletPointsEn: [
           'Burn Areas sub-tab: individual grain contribution and progressive/neutral/regressive behavior.',
           'Kn Ratio sub-tab: instantaneous Ab / At profile to prevent chuffing or overpressure.',
-          'Burn Rate sub-tab: breakdown of base Saint-Robert r₀(P) vs erosive augmentation.',
-          'Mass Flow sub-tab + Theory modal: mass flux G, port Mach number, and governing equations.'
+          'Burn Rate & Mass Flow sub-tabs: Saint-Robert vs erosive rate, nozzle discharge, and port Mach.',
+          'Chamber Temp (T₀) sub-tab: transient T₀(t) curve across burn & blowdown, constant-T₀ baseline, and per-grain thermochemical table.'
         ],
         bulletPointsFr: [
           'Sous-onglet Surfaces : contribution par bloc et profil progressif/neutre/régressif.',
           'Sous-onglet Ratio Kn : profil Ab / At instantané pour prévenir extinctions ou surpressions.',
-          'Sous-onglet Vitesse r(t) : part de Saint-Robert r₀(P) et contribution érosive.',
-          'Sous-onglet Débits + Théorie : flux massique G, Mach interne et équations du modèle.'
+          'Sous-onglets Vitesse & Débits : Saint-Robert vs érosion, débit tuyère et Mach interne.',
+          'Sous-onglet Temp. Chambre (T₀) : courbe T₀(t) combustion/vidange, référence classique et couverture thermochimique.'
         ],
         bulletPointsIt: [
           'Sotto-scheda Aree: contributo per grano e andamento progressivo/neutro/regressivo.',
           'Sotto-scheda Rapporto Kn: andamento Ab / At per prevenire spegnimenti o sovrapressioni.',
-          'Sotto-scheda Velocità r(t): separazione tra Saint-Robert r₀(P) e incremento erosivo.',
-          'Sotto-scheda Flussi + Teoria: flusso massico G, Mach interno ed equazioni del modello.'
+          'Sotto-schede Velocità e Flussi: Saint-Robert vs erosione, portata ugello e Mach.',
+          'Sotto-scheda Temp. Camera (T₀): profilo T₀(t) in combustione e scarico, riferimento classico e copertura termochimica.'
         ]
       },
       {
@@ -655,27 +659,27 @@ export function GuideBookModal({
         summaryIt:
           'Esporta serie temporali e metriche in CSV, Excel (.xlsx) in orientamento Colonne o Righe, oppure genera un Report Tecnico PDF completo. Richiede SIMULA prima.',
         bulletPointsEs: [
-          'CSV con todas las series temporales del motor (t, P, F_Nakka, F_TTI, Kn, flujo másico).',
-          'Excel (.xlsx) con dos pestañas y selector de orientación: Vertical por Columnas u Horizontal por Filas.',
-          'Informe PDF Técnico configurable: incluye geometría, estructura, resultados y sección de vuelo.',
+          'CSV con todas las series temporales (t, P, F_Nakka, F_TTI, Kn, flujo másico) más T₀(t) y Patm(h) cuando están activos.',
+          'Excel (.xlsx) con orientación Vertical por Columnas u Horizontal por Filas, incluyendo metadatos del modelo térmico/atmosférico.',
+          'Informe PDF Técnico configurable: incluye geometría, estructura, curvas P(t)/F(t), gráfica T₀(t) opcional y vuelo.',
           'Compatibilidad directa con MATLAB, Python, Excel y hojas de análisis en banco.'
         ],
         bulletPointsEn: [
-          'CSV export containing full time-series arrays (t, P, F_Nakka, F_TTI, Kn, mass flow).',
-          'Multi-sheet Excel (.xlsx) with Vertical Columns or Horizontal Rows layout selector.',
-          'Configurable Technical PDF Report covering geometry, casing safety, curves, and optional flight.',
+          'CSV export with full time-series arrays (t, P, F_Nakka, F_TTI, Kn, mass flow) plus T₀(t) and Patm(h) whenever enabled.',
+          'Multi-sheet Excel (.xlsx) in Vertical Columns or Horizontal Rows layout with active thermal/atmospheric model metadata.',
+          'Configurable Technical PDF Report covering geometry, safety, curves, conditional T₀(t) temperature profile, and flight.',
           'Ready for MATLAB, Python, Excel, and static test-stand post-processing.'
         ],
         bulletPointsFr: [
-          'Export CSV contenant toutes les séries temporelles (t, P, F_Nakka, F_TTI, Kn, débit massique).',
-          'Excel (.xlsx) multi-feuilles avec choix d’orientation Colonnes Verticales ou Lignes Horizontales.',
-          'Rapport Technique PDF configurable : géométrie, structure, courbes et section vol optionnelle.',
+          'Export CSV complet (t, P, F_Nakka, F_TTI, Kn, débit) incluant T₀(t) et Patm(h) lorsqu’ils sont activés.',
+          'Excel (.xlsx) multi-feuilles (Colonnes Verticales ou Lignes Horizontales) avec métadonnées des modèles actifs.',
+          'Rapport Technique PDF configurable : géométrie, structure, courbes, profil T₀(t) conditionnel et vol optionnel.',
           'Compatible directement avec MATLAB, Python, Excel et vos outils d’analyse.'
         ],
         bulletPointsIt: [
-          'Esportazione CSV con tutte le serie temporali (t, P, F_Nakka, F_TTI, Kn, flusso massico).',
-          'Excel (.xlsx) multi-foglio con scelta orientamento Colonne Verticali o Righe Orizzontali.',
-          'Report Tecnico PDF configurabile con geometria, sicurezza camera, curve e volo opzionale.',
+          'Esportazione CSV con tutte le serie (t, P, F_Nakka, F_TTI, Kn, flusso massico) più T₀(t) e Patm(h) se attivi.',
+          'Excel (.xlsx) multi-foglio (Colonne Verticali o Righe Orizzontali) con metadati del modello termico/atmosferico.',
+          'Report Tecnico PDF configurabile con geometria, sicurezza, curve, profilo T₀(t) condizionale e volo opzionale.',
           'Compatibile direttamente con MATLAB, Python, Excel e fogli di post-analisi.'
         ]
       },
@@ -881,10 +885,10 @@ export function GuideBookModal({
             <Input
               type="text"
               placeholder={loc(
-                'Buscar (grano, Padm, Kn, TTI, Study, .hrms)...',
-                'Search (grain, Padm, Kn, TTI, Study, .hrms)...',
-                'Rechercher (grain, Padm, Kn, TTI, Study, .hrms)...',
-                'Cerca (grano, Padm, Kn, TTI, Study, .hrms)...'
+                'Buscar (grano, Padm, Kn, T0(t), Kirchhoff, .hrms)...',
+                'Search (grain, Padm, Kn, T0(t), Kirchhoff, .hrms)...',
+                'Rechercher (grain, Padm, Kn, T0(t), Kirchhoff, .hrms)...',
+                'Cerca (grano, Padm, Kn, T0(t), Kirchhoff, .hrms)...'
               )}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}

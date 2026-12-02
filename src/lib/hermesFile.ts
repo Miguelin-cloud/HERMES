@@ -5,6 +5,8 @@ import {
   GrainInput,
   MotorInput,
   NozzleInput,
+  SimulationMode,
+  TemperatureMode,
 } from './types';
 import { computeCustomGrainHash, normalizeCustomGrainShape } from './grains/customGrainStorage';
 import { calculateMotorStructure, normalizeMotorWithStructure } from './motorStructure';
@@ -49,6 +51,8 @@ export interface HermesProjectFileV1 {
     grains: GrainInput[];
     bundledPropellants: CustomPropellant[];
     bundledCustomGrains?: CustomGrainShape[];
+    simulationMode?: SimulationMode;
+    temperatureMode?: TemperatureMode;
   };
   missionControl?: MissionControlSnapshot;
   preview?: HermesProjectPreview;
@@ -65,6 +69,8 @@ export interface BuildHermesPackageParams {
   missionControl?: MissionControlSnapshot;
   includeExperimental?: boolean;
   motorClassHint?: string;
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
 }
 
 function normalizeNozzle(raw: any): NozzleInput {
@@ -220,6 +226,8 @@ export function buildHermesProjectFile(params: BuildHermesPackageParams): Hermes
             grains: normalizedGrains,
             bundledPropellants,
             ...(bundledCustomGrains.length > 0 ? { bundledCustomGrains } : {}),
+            ...(params.simulationMode ? { simulationMode: params.simulationMode } : {}),
+            ...(params.temperatureMode ? { temperatureMode: params.temperatureMode } : {}),
           },
         }
       : {}),
@@ -345,6 +353,12 @@ export function parseAndValidateHermesFile(rawText: string, fallbackName = 'Impo
               .map((cg, idx) => normalizeCustomGrainShape(cg, idx))
               .filter((cg): cg is CustomGrainShape => cg !== null && cg.loops.length > 0)
           : [],
+        ...(parsed.inputs.simulationMode === 'coupled' || parsed.inputs.simulationMode === 'static'
+          ? { simulationMode: parsed.inputs.simulationMode as SimulationMode }
+          : {}),
+        ...(parsed.inputs.temperatureMode === 'variable' || parsed.inputs.temperatureMode === 'constant'
+          ? { temperatureMode: parsed.inputs.temperatureMode as TemperatureMode }
+          : {}),
       }
     : undefined;
 
@@ -424,6 +438,9 @@ export function parseAndValidateHermesFile(rawText: string, fallbackName = 'Impo
 function arePropellantsEquivalent(a: CustomPropellant, b: CustomPropellant): boolean {
   const sameRanges =
     JSON.stringify(a.pressureRanges || []) === JSON.stringify(b.pressureRanges || []);
+  const sameThermo =
+    JSON.stringify(a.thermochemistry || { mode: 'none' }) ===
+    JSON.stringify(b.thermochemistry || { mode: 'none' });
   return (
     a.name.trim().toLowerCase() === b.name.trim().toLowerCase() &&
     Math.abs((a.rho || 0) - (b.rho || 0)) < 1e-4 &&
@@ -432,7 +449,8 @@ function arePropellantsEquivalent(a: CustomPropellant, b: CustomPropellant): boo
     Math.abs((a.T0 || 0) - (b.T0 || 0)) < 0.5 &&
     Math.abs((a.a || 0) - (b.a || 0)) < 1e-4 &&
     Math.abs((a.n || 0) - (b.n || 0)) < 1e-4 &&
-    sameRanges
+    sameRanges &&
+    sameThermo
   );
 }
 

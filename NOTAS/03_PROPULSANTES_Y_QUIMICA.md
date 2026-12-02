@@ -36,3 +36,12 @@ Los usuarios pueden sintetizar y guardar formulaciones a medida mediante una ven
 * **Almacenamiento Local**: Se guardan de forma persistente en el navegador bajo la clave `openmotor_custom_propellants_v1`.
 * **Rangos Discretos de Presión**: Un propelente personalizado puede tener múltiples intervalos de presión (p. ej. de 0 a 3 MPa con $(a_1, n_1)$, de 3 a 7 MPa con $(a_2, n_2)$), garantizando máxima fidelidad con datos experimentales reales.
 * **Integración con Granos**: Cada grano en la configuración del motor puede tener asignado un tipo de propelente independiente.
+
+---
+
+## 4. Composición Química Opcional y Temperatura Variable $T_0(t)$
+
+* **Catálogo Fijo de Reactivos y Productos**: Los propulsantes estándar verificados (`#1 KNDX`, `#2 KNSO`, `#3 KNSU`, `#6 Reliant Robin` y `#7 Risky Batman`) muestran en el gestor su ecuación balanceada, reactivos, productos, $\Delta H^\circ_r$, $C_{p,\text{prod}}$ y $\Delta C_p$ (fuentes Nakka, PROPEP y NIST-JANAF).
+* **Apartado Opcional en Editor**: Al crear o editar un propulsor personalizado puede elegirse: `Sin composición (T₀ clásico)`, `Estequiometría (Kirchhoff)` (reactivos y productos con validación de balance de masa $\le 5\%$) o `Constantes ΔH°r / ΔCp` directas.
+* **Respaldo Automático Honesto**: Si un propulsante (`#4 RNX-71V`, `#5 RNX-57` o personalizado sin composición) se simula con $T_0(t)$ variable activado, HERMES avisa y aplica automáticamente el método clásico de $T_0$ constante sin inventar constantes termoquímicas.
+

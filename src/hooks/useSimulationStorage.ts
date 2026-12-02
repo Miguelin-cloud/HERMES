@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CustomGrainShape, CustomPropellant, DEFAULT_PROPELLANTS, GrainInput, MotorInput, NozzleInput } from '../lib/types';
+import { CustomGrainShape, CustomPropellant, DEFAULT_PROPELLANTS, GrainInput, MotorInput, NozzleInput, SimulationMode, TemperatureMode } from '../lib/types';
 import { MissionControlSnapshot } from '../lib/missionControlStorage';
 import { normalizeMotorWithStructure } from '../lib/motorStructure';
 import { loadCustomPropellantsFromStorage, saveCustomPropellantsToStorage } from '../components/CustomPropellantModal';
@@ -35,6 +35,8 @@ export interface SavedSimulationEntry {
   missionControl?: MissionControlSnapshot;
   bundledPropellants?: CustomPropellant[];
   bundledCustomGrains?: CustomGrainShape[];
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
   summary?: SavedSimulationSummary;
 }
 
@@ -190,6 +192,40 @@ export function useSimulationStorage() {
     }
   }, [nozzle]);
 
+  const [simulationMode, setSimulationMode] = useState<SimulationMode>(() => {
+    try {
+      const saved = localStorage.getItem('hermes_simulation_mode');
+      return saved === 'coupled' ? 'coupled' : 'static';
+    } catch {
+      return 'static';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('hermes_simulation_mode', simulationMode);
+    } catch {
+      // Ignore storage quota / access errors
+    }
+  }, [simulationMode]);
+
+  const [temperatureMode, setTemperatureMode] = useState<TemperatureMode>(() => {
+    try {
+      const saved = localStorage.getItem('hermes_temperature_mode');
+      return saved === 'variable' ? 'variable' : 'constant';
+    } catch {
+      return 'constant';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('hermes_temperature_mode', temperatureMode);
+    } catch {
+      // Ignore storage quota / access errors
+    }
+  }, [temperatureMode]);
+
   // Decoupled Slag & Erosion mode and input string to allow comfortable editing
   const [slagMode, setSlagMode] = useState<'none' | 'slag' | 'erosion'>(() => {
     return (nozzle.e || 0) < 0 ? 'slag' : (nozzle.e || 0) > 0 ? 'erosion' : 'none';
@@ -303,6 +339,10 @@ export function useSimulationStorage() {
     setMotor,
     nozzle,
     setNozzle,
+    simulationMode,
+    setSimulationMode,
+    temperatureMode,
+    setTemperatureMode,
     grains,
     setGrains,
     addGrain,

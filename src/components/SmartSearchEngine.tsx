@@ -85,13 +85,17 @@ import {
   runSmartSearchAsync 
 } from '../lib/optimizer';
 import { 
+  CoupledFlightInputs,
   MotorInput, 
   NozzleInput, 
   GrainInput, 
   GrainShapeId,
+  SimulationMode,
+  TemperatureMode,
   CustomPropellant, 
   DEFAULT_PROPELLANTS 
 } from '../lib/types';
+import { resolvePropellantThermochemistry } from '../lib/thermochemistry';
 import { recordSmartSearchRun } from '../lib/telemetry';
 
 interface SmartVarCardProps {
@@ -247,10 +251,20 @@ interface SmartSearchEngineProps {
   initialNozzle: NozzleInput;
   initialGrains: GrainInput[];
   customPropellants?: CustomPropellant[];
+  simulationMode?: SimulationMode;
+  temperatureMode?: TemperatureMode;
+  coupledPadPatmMPa?: number;
+  buildCoupledFlightInputs?: (motorMassKg: number, outerDiameterMm: number) => CoupledFlightInputs;
   lang: string;
   theme: string;
   themeColors?: ThemeColors;
-  onApplyConfiguration: (motor: MotorInput, nozzle: NozzleInput, grains: GrainInput[]) => void;
+  onApplyConfiguration: (
+    motor: MotorInput,
+    nozzle: NozzleInput,
+    grains: GrainInput[],
+    appliedSimMode?: SimulationMode,
+    appliedTempMode?: TemperatureMode
+  ) => void;
 }
 
 export function SmartSearchEngine({
@@ -258,6 +272,10 @@ export function SmartSearchEngine({
   initialNozzle,
   initialGrains,
   customPropellants = [],
+  simulationMode: initialSimulationMode = 'static',
+  temperatureMode: initialTemperatureMode = 'constant',
+  coupledPadPatmMPa,
+  buildCoupledFlightInputs,
   lang,
   theme,
   themeColors,
@@ -472,6 +490,16 @@ export function SmartSearchEngine({
   const [goal, setGoal] = useState<SmartSearchGoal>('max_impulse');
   const [budgetPreset, setBudgetPreset] = useState<OptimizationBudgetPreset>('standard');
   const [evaluationsPerN, setEvaluationsPerN] = useState<number>(1000);
+  const [searchSimMode, setSearchSimMode] = useState<SimulationMode>(initialSimulationMode);
+  const [searchTempMode, setSearchTempMode] = useState<TemperatureMode>(initialTemperatureMode);
+
+  useEffect(() => {
+    setSearchSimMode(initialSimulationMode);
+  }, [initialSimulationMode]);
+
+  useEffect(() => {
+    setSearchTempMode(initialTemperatureMode);
+  }, [initialTemperatureMode]);
 
   // Search execution & Results State
   const [isSearching, setIsSearching] = useState(false);
@@ -815,6 +843,11 @@ export function SmartSearchEngine({
     return allPropellants.find(p => p.id === propellantId) || allPropellants[0];
   }, [allPropellants, propellantId]);
 
+  const selectedPropThermo = useMemo(
+    () => resolvePropellantThermochemistry(selectedPropellant),
+    [selectedPropellant]
+  );
+
   // Current selected candidate
   const currentCandidate: CandidateResult | null = useMemo(() => {
     if (!searchOutcome || !searchOutcome.bestCandidates.length) return null;
@@ -992,6 +1025,11 @@ export function SmartSearchEngine({
       const minMpropNum = parseFloat(inputValues.minMprop) || 150.0;
       const maxMpropNum = parseFloat(inputValues.maxMprop) || 350.0;
 
+      const flightCoupling =
+        searchSimMode === 'coupled' && buildCoupledFlightInputs
+          ? buildCoupledFlightInputs(liveMotorStruct.motorMassKg, liveMotorStruct.outerDiameterMm)
+          : undefined;
+
       const outcome = await runSmartSearchAsync({
         Dc: DcNum,
         Lc: LcNum,
@@ -1085,6 +1123,9 @@ export function SmartSearchEngine({
         targetAltitudeVal: targetAltNum,
         rocketDryMassKg: dryMassNum,
         customPropellants: customPropellants,
+        simulationMode: searchSimMode,
+        temperatureMode: searchTempMode,
+        flightCoupling,
         shouldStop: () => abortControllerRef.current
       }, (progress) => {
         setSearchProgress(progress);
@@ -1106,9 +1147,15 @@ export function SmartSearchEngine({
   const handleApplyToEngine = (cand: CandidateResult) => {
     const motorToApply = {
       ...cand.inputs.motor,
-      paso_de_tiempo: initialMotor.paso_de_tiempo || cand.inputs.motor.paso_de_tiempo || 0.001
+      paso_de_tiempo: initialMotor.paso_de_tiempo || cand.inputs.motor.paso_de_tiempo || 0.0005
     };
-    onApplyConfiguration(motorToApply, cand.inputs.nozzle, cand.inputs.grains);
+    onApplyConfiguration(
+      motorToApply,
+      cand.inputs.nozzle,
+      cand.inputs.grains,
+      cand.inputs.simulationMode ?? searchSimMode,
+      cand.inputs.temperatureMode ?? searchTempMode
+    );
     setAppliedSuccess(true);
     setTimeout(() => setAppliedSuccess(false), 3500);
   };
@@ -1915,13 +1962,112 @@ export function SmartSearchEngine({
                     value={inputValues.Pamb}
                     onChange={(e) => handleInputChange('Pamb', e.target.value)}
                     placeholder="0.1013"
-                    className="h-8 text-xs font-mono font-bold"
+                    disabled={searchSimMode === 'coupled'}
+                    className="h-8 text-xs font-mono font-bold disabled:opacity-60"
                   />
                   <p className="text-[9px] text-muted-foreground">
-                    {loc('Nivel del mar: 0.101325 MPa (1 atm)', 'Sea level pressure: 0.101325 MPa')}
+                    {searchSimMode === 'coupled'
+                      ? loc('Calculada dinámicamente vía Patm(h) desde rampa', 'Driven dynamically via Patm(h) from launch pad')
+                      : loc('Nivel del mar: 0.101325 MPa (1 atm)', 'Sea level pressure: 0.101325 MPa')}
                   </p>
                 </div>
 
+              </div>
+
+              {/* Optional Physics Models: Patm(h) & Variable T0(t) */}
+              <div className="pt-2.5 border-t border-border/60 space-y-2">
+                <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground">
+                  {t.opt_models_title || loc('Modelos Físicos Opcionales', 'Optional Physics Models')}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {/* Variable Patm(h) */}
+                  <div className="p-2.5 rounded-lg border border-border bg-background/60 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-foreground truncate">
+                        {t.opt_model_patm || loc('Presión externa variable Patm(h)', 'Variable Ambient Pressure Patm(h)')}
+                      </span>
+                      <div className="flex items-center bg-muted/80 border border-border rounded p-0.5 gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSearchSimMode('static')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
+                            searchSimMode === 'static'
+                              ? 'bg-card text-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {t.opt_btn_deactivate || loc('Desactivar', 'Off')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSearchSimMode('coupled')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
+                            searchSimMode === 'coupled'
+                              ? 'bg-primary text-primary-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {searchSimMode === 'coupled'
+                            ? (t.opt_btn_active || loc('Activo', 'Active'))
+                            : (t.opt_btn_activate || loc('Activar', 'Activate'))}
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[9.5px] font-mono text-muted-foreground tabular-nums">
+                      {searchSimMode === 'coupled'
+                        ? `● ${t.sim_mode_coupled_badge || 'Patm(h)'} · ${(coupledPadPatmMPa ?? (parseFloat(inputValues.Pamb) || 0.101325)).toFixed(4)} MPa → h(t) (${loc('usa Control de Misión', 'uses Mission Control')})`
+                        : (t.sim_mode_static_desc || loc('Presión atmosférica constante en el banco', 'Constant ambient pressure'))}
+                    </p>
+                  </div>
+
+                  {/* Variable T0(t) */}
+                  <div className="p-2.5 rounded-lg border border-border bg-background/60 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-foreground truncate">
+                        {t.opt_model_temp || loc('Temperatura de cámara variable T₀(t)', 'Variable Chamber Temp T₀(t)')}
+                      </span>
+                      <div className="flex items-center bg-muted/80 border border-border rounded p-0.5 gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSearchTempMode('constant')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
+                            searchTempMode === 'constant'
+                              ? 'bg-card text-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {t.opt_btn_deactivate || loc('Desactivar', 'Off')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSearchTempMode('variable')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
+                            searchTempMode === 'variable'
+                              ? 'bg-primary text-primary-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {searchTempMode === 'variable'
+                            ? (t.opt_btn_active || loc('Activo', 'Active'))
+                            : (t.opt_btn_activate || loc('Activar', 'Activate'))}
+                        </button>
+                      </div>
+                    </div>
+                    {searchTempMode === 'constant' ? (
+                      <p className="text-[9.5px] font-mono text-muted-foreground">
+                        {t.opt_model_temp_const_desc || loc('Temperatura de llama constante (T₀ · ηc*)', 'Classic constant flame temperature (T₀ · ηc)')}
+                      </p>
+                    ) : !selectedPropThermo.hasVerifiedData ? (
+                      <p className="text-[9.5px] font-mono text-amber-600 dark:text-amber-400 leading-snug">
+                        ▲ {(t.opt_model_temp_fallback_warn || 'No composition data for {props} — classic constant T₀ will be used.').replace('{props}', selectedPropellant.name)}
+                      </p>
+                    ) : (
+                      <p className="text-[9.5px] font-mono text-emerald-600 dark:text-emerald-400">
+                        ● {t.opt_model_temp_var_active || loc('Balance energético de Kirchhoff activo', 'Kirchhoff energy balance active')} ({selectedPropellant.name})
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -3518,9 +3664,9 @@ export function SmartSearchEngine({
                     </div>
                   </div>
                   <div className="p-2 rounded-lg bg-card border border-border/60">
-                    <div className="text-[10px] text-muted-foreground uppercase font-semibold">{loc('Límites Cámara', 'Chamber Limits')}</div>
-                    <div className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
-                      P≤{inputValues.Pmax_lim || '6.0'} MPa · D0≤{availableD0.toFixed(1)}mm
+                    <div className="text-[10px] text-muted-foreground uppercase font-semibold">{loc('Límites y Física', 'Limits & Physics')}</div>
+                    <div className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums truncate">
+                      P≤{inputValues.Pmax_lim || '6.0'} MPa · {searchSimMode === 'coupled' ? 'Patm(h)' : 'Patm cte'} · {searchTempMode === 'variable' && selectedPropThermo.hasVerifiedData ? 'T₀(t)' : 'T₀ cte'}
                     </div>
                   </div>
                 </div>
@@ -4150,13 +4296,27 @@ export function SmartSearchEngine({
             <Card className="bg-card border-border shadow-sm rounded-xl overflow-hidden">
               <CardHeader className="py-3 px-4 bg-muted/30 border-b border-border flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
                       {loc(`Candidato #${currentCandidate.rank}`, `Candidate #${currentCandidate.rank}`)}
                     </span>
                     <CardTitle className="text-sm font-bold text-foreground font-mono">
                       {currentCandidate.config.grainSummary}
                     </CardTitle>
+                    {currentCandidate.simulation.simulationMode === 'coupled' && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
+                        Patm(h)
+                      </span>
+                    )}
+                    {currentCandidate.simulation.effectiveTemperatureMode === 'variable' ? (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                        T₀(t)
+                      </span>
+                    ) : currentCandidate.simulation.temperatureMode === 'variable' ? (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                        T₀ cte (fallback)
+                      </span>
+                    ) : null}
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
                     {loc(`Longitud total ocupada: ${currentCandidate.config.totalGrainLength} mm dentro de cámara ${DcVal}x${LcVal} mm (${currentCandidate.metrics.chamberFillFraction}% llenado)`, `Total grain stack: ${currentCandidate.config.totalGrainLength} mm inside ${DcVal}x${LcVal} mm chamber (${currentCandidate.metrics.chamberFillFraction}% filling)`)}

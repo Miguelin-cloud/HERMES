@@ -5,6 +5,15 @@ import {
 } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { CustomPropellant, PressureRangeBurnRate, DEFAULT_PROPELLANTS, getBurnRate } from '../lib/types';
+import {
+  ChemicalSpeciesEntry,
+  PropellantThermochemistry,
+  SPECIES_CATALOG,
+  ThermochemistryMode,
+  computeKirchhoffFromStoichiometry,
+  createEntryFromCatalog,
+  resolvePropellantThermochemistry,
+} from '../lib/thermochemistry';
 
 interface CustomPropellantModalProps {
   isOpen: boolean;
@@ -39,6 +48,7 @@ export interface EditableCustomPropellant {
   description?: string;
   isCustom?: boolean;
   pressureRanges?: EditablePressureRange[];
+  thermochemistry?: PropellantThermochemistry;
 }
 
 const LOCAL_STORAGE_KEY = 'openmotor_custom_propellants_v1';
@@ -217,6 +227,177 @@ const BurnRateTable: React.FC<{
   );
 };
 
+/**
+ * Fixed, read-only Reactants & Products breakdown for catalog propellants (#1..#7 and custom)
+ */
+const PropellantStoichiometryBreakdown: React.FC<{
+  propellant: CustomPropellant;
+  lang: string;
+}> = ({ propellant, lang }) => {
+  const thermo = resolvePropellantThermochemistry(propellant);
+  const rawReactants = thermo.raw?.reactants || [];
+  const rawProducts = thermo.raw?.products || [];
+
+  const titleLabel =
+    lang === 'es'
+      ? 'Composición Química · Reactivos y Productos'
+      : lang === 'fr'
+        ? 'Composition Chimique · Réactifs & Produits'
+        : lang === 'it'
+          ? 'Composizione Chimica · Reagenti e Prodotti'
+          : 'Chemical Composition · Reactants & Products';
+
+  const reactantsLabel =
+    lang === 'es'
+      ? 'Reactivos (Entrada)'
+      : lang === 'fr'
+        ? 'Réactifs (Entrée)'
+        : lang === 'it'
+          ? 'Reagenti (Ingresso)'
+          : 'Reactants (Inlet)';
+
+  const productsLabel =
+    lang === 'es'
+      ? 'Productos (Combustión)'
+      : lang === 'fr'
+        ? 'Produits (Combustion)'
+        : lang === 'it'
+          ? 'Prodotti (Combustione)'
+          : 'Products (Combustion)';
+
+  const speciesCol =
+    lang === 'es' ? 'Especie' : lang === 'fr' ? 'Espèce' : lang === 'it' ? 'Specie' : 'Species';
+
+  if (!thermo.hasVerifiedData || thermo.mode === 'none') {
+    return (
+      <div className="rounded-lg border border-amber-500/35 bg-amber-500/5 px-3 py-2 text-[11px] font-mono space-y-1">
+        <div className="flex items-center justify-between gap-2 text-amber-600 dark:text-amber-400 font-semibold">
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            {titleLabel}
+          </span>
+          <span className="text-[10px] uppercase tracking-wider">T₀ Constante</span>
+        </div>
+        <p className="text-[10.5px] font-sans text-muted-foreground leading-relaxed">
+          {lang === 'es'
+            ? `${thermo.sourceLabel}. Si activas T₀(t) variable, HERMES aplicará automáticamente el método clásico de T₀ constante (${(propellant.T0 || 0).toFixed(0)} K · ηc) sin inventar datos.`
+            : lang === 'fr'
+              ? `${thermo.sourceLabel}. Avec T₀(t) variable activé, HERMES applique automatiquement le modèle classique T₀ constant sans inventer de données.`
+              : lang === 'it'
+                ? `${thermo.sourceLabel}. Con T₀(t) variabile attivo, HERMES applica automaticamente il metodo classico T₀ costante senza inventare dati.`
+                : `${thermo.sourceLabel}. When variable T₀(t) is enabled, HERMES automatically falls back to classic constant T₀ without fabricating constants.`}
+        </p>
+      </div>
+    );
+  }
+
+  if (thermo.mode === 'direct') {
+    return (
+      <div className="rounded-lg border border-border/80 bg-background/80 px-3 py-2 space-y-1.5 text-[11px] font-mono tabular-nums">
+        <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+            <Beaker className="w-3 h-3" />
+            {lang === 'es' ? 'Constantes Termoquímicas (T₀ Variable)' : 'Direct Thermochemistry (Variable T₀)'}
+          </span>
+          <span className="text-[10px] font-normal normal-case truncate max-w-[180px]" title={thermo.sourceLabel}>
+            {thermo.sourceLabel}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px]">
+          <span>
+            ΔH°r: <strong className="text-foreground">{(thermo.deltaHRefJKg / 1e6).toFixed(3)} MJ/kg</strong>
+          </span>
+          <span>
+            ΔCp: <strong className="text-foreground">{thermo.deltaCpRefJKgK.toFixed(1)} J/(kg·K)</strong>
+          </span>
+          {thermo.cpProdJKgK !== undefined && (
+            <span>
+              Cp,prod: <strong className="text-foreground">{thermo.cpProdJKgK.toFixed(1)} J/(kg·K)</strong>
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const renderSideTable = (label: string, entries: ChemicalSpeciesEntry[]) => (
+    <div className="space-y-1">
+      <div className="px-2 py-1 bg-muted/30 border-b border-border/50 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+        {label}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[10.5px] font-mono tabular-nums">
+          <thead>
+            <tr className="border-b border-border/50 bg-muted/15 text-[9.5px] text-muted-foreground">
+              <th className="py-1 px-2 text-left font-semibold">{speciesCol}</th>
+              <th className="py-1 px-1.5 text-right font-semibold">ν [mol]</th>
+              <th className="py-1 px-1.5 text-right font-semibold">M [g/mol]</th>
+              <th className="py-1 px-1.5 text-right font-semibold">ΔHf° [kJ/mol]</th>
+              <th className="py-1 px-2 text-right font-semibold">Cp [J/mol·K]</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/35">
+            {entries.map((entry, idx) => (
+              <tr key={entry.id || `${entry.formula}-${idx}`} className="hover:bg-muted/20">
+                <td className="py-0.5 px-2 font-semibold text-foreground whitespace-nowrap">{entry.formula}</td>
+                <td className="py-0.5 px-1.5 text-right text-primary font-semibold">{Number(entry.moles).toFixed(3).replace(/\.?0+$/, '')}</td>
+                <td className="py-0.5 px-1.5 text-right text-muted-foreground">{Number(entry.mw_g_mol).toFixed(2)}</td>
+                <td className="py-0.5 px-1.5 text-right text-foreground">{Number(entry.hf_kJ_mol).toFixed(1)}</td>
+                <td className="py-0.5 px-2 text-right text-muted-foreground">{Number(entry.cp_J_molK).toFixed(1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="rounded-lg border border-border/80 overflow-hidden bg-background/80 shadow-xs">
+      <div className="px-2.5 py-1.5 bg-muted/40 text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex flex-wrap items-center justify-between gap-1.5 border-b border-border/60">
+        <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+          <Beaker className="w-3 h-3" />
+          {titleLabel}
+        </span>
+        <span className="font-mono text-[9.5px] font-medium normal-case text-muted-foreground truncate max-w-[240px]" title={thermo.sourceLabel}>
+          {thermo.sourceLabel}
+        </span>
+      </div>
+
+      {thermo.equationText && (
+        <div className="px-2.5 py-1.5 border-b border-border/50 bg-muted/15 text-[10.5px] font-mono text-foreground leading-snug break-words">
+          {thermo.equationText}
+        </div>
+      )}
+
+      <div className="divide-y divide-border/60">
+        {rawReactants.length > 0 && renderSideTable(reactantsLabel, rawReactants)}
+        {rawProducts.length > 0 && renderSideTable(productsLabel, rawProducts)}
+      </div>
+
+      <div className="px-2.5 py-1.5 bg-muted/25 border-t border-border/60 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] font-mono tabular-nums text-muted-foreground">
+        <span>
+          ΔH°r <strong className="text-foreground">{(thermo.deltaHRefJKg / 1e6).toFixed(3)} MJ/kg</strong>
+        </span>
+        {thermo.cpProdJKgK !== undefined && (
+          <span>
+            Cp,prod <strong className="text-foreground">{thermo.cpProdJKgK.toFixed(0)} J/kg·K</strong>
+          </span>
+        )}
+        <span>
+          ΔCp <strong className="text-foreground">{thermo.deltaCpRefJKgK.toFixed(0)} J/kg·K</strong>
+        </span>
+        {thermo.massBalanceDiffPct !== null && (
+          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+            Δm {thermo.massBalanceDiffPct >= 0 ? '+' : ''}
+            {thermo.massBalanceDiffPct.toFixed(2)}%
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
   isOpen,
   onClose,
@@ -230,6 +411,8 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
   const [editingPropellant, setEditingPropellant] = useState<EditableCustomPropellant | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [selectedReactantId, setSelectedReactantId] = useState<string>('KNO3');
+  const [selectedProductId, setSelectedProductId] = useState<string>('CO2');
 
   React.useEffect(() => {
     const handleStartNew = () => {
@@ -295,7 +478,8 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
       ],
       isCustom: true,
       color: '#8b5cf6',
-      description: lang === 'es' ? 'Propulsante personalizado' : 'Custom formulated propellant'
+      description: lang === 'es' ? 'Propulsante personalizado' : 'Custom formulated propellant',
+      thermochemistry: { mode: 'none' },
     });
     setActiveTab('editor');
   };
@@ -305,6 +489,9 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
     const ranges: EditablePressureRange[] = prop.pressureRanges && prop.pressureRanges.length > 0
       ? JSON.parse(JSON.stringify(prop.pressureRanges))
       : [{ id: `r-${Date.now()}`, pMin: 0.101, pMax: 20.0, a: prop.a, n: prop.n }];
+    const thermoCopy: PropellantThermochemistry = prop.thermochemistry
+      ? JSON.parse(JSON.stringify(prop.thermochemistry))
+      : { mode: 'none' };
 
     setEditingPropellant({
       ...prop,
@@ -312,7 +499,8 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
       name: `${prop.name} (Personalizado)`,
       category: 'custom',
       isCustom: true,
-      pressureRanges: ranges
+      pressureRanges: ranges,
+      thermochemistry: thermoCopy,
     });
     setActiveTab('editor');
   };
@@ -322,10 +510,14 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
     const ranges: EditablePressureRange[] = prop.pressureRanges && prop.pressureRanges.length > 0
       ? JSON.parse(JSON.stringify(prop.pressureRanges))
       : [{ id: `r-${Date.now()}`, pMin: 0.101, pMax: 20.0, a: prop.a, n: prop.n }];
+    const thermoCopy: PropellantThermochemistry = prop.thermochemistry
+      ? JSON.parse(JSON.stringify(prop.thermochemistry))
+      : { mode: 'none' };
 
     setEditingPropellant({
       ...JSON.parse(JSON.stringify(prop)),
-      pressureRanges: ranges
+      pressureRanges: ranges,
+      thermochemistry: thermoCopy,
     });
     setActiveTab('editor');
   };
@@ -426,6 +618,115 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
     });
   };
 
+  const setThermochemistryMode = (nextMode: ThermochemistryMode) => {
+    if (!editingPropellant) return;
+    setEditorError(null);
+    const prev = editingPropellant.thermochemistry;
+    if (nextMode === 'none') {
+      setEditingPropellant({ ...editingPropellant, thermochemistry: { mode: 'none' } });
+      return;
+    }
+    if (nextMode === 'stoichiometry') {
+      const band = editingPropellant.category === 'apcp' ? 'apcp' : 'candy';
+      const defaultReactants =
+        prev?.reactants && prev.reactants.length > 0
+          ? prev.reactants
+          : [createEntryFromCatalog('C6H12O6', 1.0, band), createEntryFromCatalog('KNO3', 3.31, band)];
+      const defaultProducts =
+        prev?.products && prev.products.length > 0
+          ? prev.products
+          : [createEntryFromCatalog('CO2', 2.116, band), createEntryFromCatalog('H2O', 4.512, band), createEntryFromCatalog('N2', 1.655, band)];
+      setEditingPropellant({
+        ...editingPropellant,
+        thermochemistry: {
+          mode: 'stoichiometry',
+          source: prev?.source || '',
+          reactants: defaultReactants,
+          products: defaultProducts,
+        },
+      });
+      return;
+    }
+    setEditingPropellant({
+      ...editingPropellant,
+      thermochemistry: {
+        mode: 'direct',
+        source: prev?.source || '',
+        deltaHRefJKg: prev?.deltaHRefJKg && prev.deltaHRefJKg > 0 ? prev.deltaHRefJKg : 2700000,
+        deltaCpRefJKgK: prev?.deltaCpRefJKgK !== undefined ? prev.deltaCpRefJKgK : 320,
+      },
+    });
+  };
+
+  const updateSpeciesEntry = (
+    side: 'reactants' | 'products',
+    index: number,
+    field: keyof ChemicalSpeciesEntry,
+    rawVal: string
+  ) => {
+    if (!editingPropellant) return;
+    const thermo = editingPropellant.thermochemistry || { mode: 'stoichiometry' as const };
+    const list = [...(thermo[side] || [])];
+    const current = list[index];
+    if (!current) return;
+    if (field === 'formula') {
+      list[index] = { ...current, formula: rawVal };
+    } else {
+      const parsed = rawVal.trim() === '' ? 0 : parseFloat(rawVal);
+      list[index] = { ...current, [field]: Number.isFinite(parsed) ? parsed : 0 };
+    }
+    setEditingPropellant({
+      ...editingPropellant,
+      thermochemistry: { ...thermo, mode: 'stoichiometry', [side]: list },
+    });
+  };
+
+  const addSpeciesFromCatalog = (side: 'reactants' | 'products', speciesId: string) => {
+    if (!editingPropellant) return;
+    const thermo = editingPropellant.thermochemistry || { mode: 'stoichiometry' as const };
+    const band = editingPropellant.category === 'apcp' ? 'apcp' : 'candy';
+    const entry = createEntryFromCatalog(speciesId, 1.0, band);
+    setEditingPropellant({
+      ...editingPropellant,
+      thermochemistry: {
+        ...thermo,
+        mode: 'stoichiometry',
+        [side]: [...(thermo[side] || []), entry],
+      },
+    });
+  };
+
+  const addBlankSpecies = (side: 'reactants' | 'products') => {
+    if (!editingPropellant) return;
+    const thermo = editingPropellant.thermochemistry || { mode: 'stoichiometry' as const };
+    const blank: ChemicalSpeciesEntry = {
+      id: `sp-custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      formula: side === 'reactants' ? 'X(s)' : 'Y(g)',
+      moles: 1.0,
+      mw_g_mol: 28.0,
+      hf_kJ_mol: 0,
+      cp_J_molK: 35.0,
+    };
+    setEditingPropellant({
+      ...editingPropellant,
+      thermochemistry: {
+        ...thermo,
+        mode: 'stoichiometry',
+        [side]: [...(thermo[side] || []), blank],
+      },
+    });
+  };
+
+  const removeSpeciesEntry = (side: 'reactants' | 'products', index: number) => {
+    if (!editingPropellant) return;
+    const thermo = editingPropellant.thermochemistry || { mode: 'stoichiometry' as const };
+    const list = (thermo[side] || []).filter((_, i) => i !== index);
+    setEditingPropellant({
+      ...editingPropellant,
+      thermochemistry: { ...thermo, mode: 'stoichiometry', [side]: list },
+    });
+  };
+
   const handleSave = () => {
     if (!editingPropellant) return;
     if (!editingPropellant.name.trim()) {
@@ -483,6 +784,74 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
         }
       }
     }
+    const thermo = editingPropellant.thermochemistry || { mode: 'none' as const };
+    let sanitizedThermo: PropellantThermochemistry = { mode: 'none' };
+
+    if (thermo.mode === 'stoichiometry') {
+      const reactants = (thermo.reactants || []).map((r) => ({
+        ...r,
+        formula: (r.formula || '').trim(),
+        moles: Number(r.moles) || 0,
+        mw_g_mol: Number(r.mw_g_mol) || 0,
+        hf_kJ_mol: Number(r.hf_kJ_mol) || 0,
+        cp_J_molK: Number(r.cp_J_molK) || 0,
+      }));
+      const products = (thermo.products || []).map((p) => ({
+        ...p,
+        formula: (p.formula || '').trim(),
+        moles: Number(p.moles) || 0,
+        mw_g_mol: Number(p.mw_g_mol) || 0,
+        hf_kJ_mol: Number(p.hf_kJ_mol) || 0,
+        cp_J_molK: Number(p.cp_J_molK) || 0,
+      }));
+      const calc = computeKirchhoffFromStoichiometry(reactants, products);
+      if (!calc.isMassBalanced) {
+        setEditorError(
+          lang === 'es'
+            ? `Balance estequiométrico de masa inválido (${calc.massBalanceDiffPct.toFixed(2)}% de error; debe ser ≤ 5%). Verifica los moles y masas molares o selecciona "Sin composición".`
+            : `Invalid stoichiometric mass balance (${calc.massBalanceDiffPct.toFixed(2)}% error; must be ≤ 5%). Check moles and molar masses or choose "No composition".`
+        );
+        return;
+      }
+      if (!calc.isExothermic || !calc.isPhysicallyValid) {
+        setEditorError(
+          lang === 'es'
+            ? 'La reacción química debe ser exotérmica (ΔH°r > 0.1 MJ/kg) con reactivos y productos válidos.'
+            : 'Chemical reaction must be exothermic (ΔH°r > 0.1 MJ/kg) with valid reactants and products.'
+        );
+        return;
+      }
+      sanitizedThermo = {
+        mode: 'stoichiometry',
+        source: thermo.source?.trim() || undefined,
+        reactants,
+        products,
+        deltaHRefJKg: calc.deltaHRefJKg,
+        deltaCpRefJKgK: calc.deltaCpRefJKgK,
+      };
+    } else if (thermo.mode === 'direct') {
+      const dH = Number(thermo.deltaHRefJKg);
+      const dCp = Number(thermo.deltaCpRefJKgK);
+      const cpProd = thermo.cpProdJKgK !== undefined ? Number(thermo.cpProdJKgK) : undefined;
+      if (!Number.isFinite(dH) || dH <= 1e5 || !Number.isFinite(dCp) || dCp <= -1000 || dCp >= 4000) {
+        setEditorError(
+          lang === 'es'
+            ? 'Constantes termoquímicas directas fuera de rango físico (ΔH°r > 0.1 MJ/kg y ΔCp entre -1000 y 4000 J/kg·K).'
+            : 'Direct thermochemical constants out of physical range (ΔH°r > 0.1 MJ/kg and ΔCp between -1000 and 4000 J/kg·K).'
+        );
+        return;
+      }
+      sanitizedThermo = {
+        mode: 'direct',
+        source: thermo.source?.trim() || undefined,
+        deltaHRefJKg: dH,
+        deltaCpRefJKgK: dCp,
+        ...(cpProd !== undefined && Number.isFinite(cpProd) && cpProd > 300 && cpProd < 6000
+          ? { cpProdJKgK: cpProd }
+          : {}),
+      };
+    }
+
     setEditorError(null);
 
     const ranges: PressureRangeBurnRate[] = (editingPropellant.pressureRanges && editingPropellant.pressureRanges.length > 0)
@@ -509,6 +878,7 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
       n: firstRange.n,
       isCustom: true,
       pressureRanges: ranges,
+      thermochemistry: sanitizedThermo,
       color: editingPropellant.color || '#8b5cf6',
       description: editingPropellant.description || (lang === 'es' ? 'Propulsante personalizado' : 'Custom propellant')
     };
@@ -764,6 +1134,9 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
                         {/* Explicit Burn Rate Table */}
                         <BurnRateTable propellant={prop} lang={lang} />
 
+                        {/* Fixed Read-Only Reactants & Products / Thermochemical Breakdown */}
+                        <PropellantStoichiometryBreakdown propellant={prop} lang={lang} />
+
                         {onSelectPropellantForGrain && (
                           <button
                             onClick={() => {
@@ -833,6 +1206,9 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
 
                       {/* Burn Rate Table by pressure intervals */}
                       <BurnRateTable propellant={prop} lang={lang} />
+
+                      {/* Fixed Read-Only Reactants & Products Breakdown */}
+                      <PropellantStoichiometryBreakdown propellant={prop} lang={lang} />
 
                       {onSelectPropellantForGrain && (
                         <button
@@ -1072,6 +1448,324 @@ export const CustomPropellantModal: React.FC<CustomPropellantModalProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {/* 4. Optional Chemical Composition & Kirchhoff Thermochemistry */}
+                  {(() => {
+                    const thermo = editingPropellant.thermochemistry || { mode: 'none' as const };
+                    const thermoMode: ThermochemistryMode = thermo.mode || 'none';
+                    const reactants = thermo.reactants || [];
+                    const products = thermo.products || [];
+                    const calc = thermoMode === 'stoichiometry' ? computeKirchhoffFromStoichiometry(reactants, products) : null;
+                    const reactantCatalog = SPECIES_CATALOG.filter((s) => s.role === 'reactant');
+                    const productCatalog = SPECIES_CATALOG.filter((s) => s.role === 'product');
+
+                    return (
+                      <div data-tour="propellant-thermochemistry-card" className="p-4 rounded-xl border border-border bg-muted/10 space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                              <Beaker className="w-4 h-4 text-emerald-500" />
+                              {lang === 'es'
+                                ? 'Composición Química y Termoquímica (Opcional · T₀ Variable)'
+                                : 'Chemical Composition & Thermochemistry (Optional · Variable T₀)'}
+                            </h3>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {lang === 'es'
+                                ? 'Define reactivos y productos o constantes de Kirchhoff si deseas habilitar el modelo avanzado de T₀(t).'
+                                : 'Provide stoichiometry or Kirchhoff constants to enable the coupled variable chamber temperature T₀(t) model.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Mode Segmented Selector */}
+                        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-muted/60 border border-border">
+                          {(
+                            [
+                              { id: 'none', es: 'Sin composición (T₀ clásico)', en: 'No composition (Classic T₀)' },
+                              { id: 'stoichiometry', es: 'Estequiometría (Kirchhoff)', en: 'Stoichiometry (Kirchhoff)' },
+                              { id: 'direct', es: 'Constantes ΔH°r / ΔCp', en: 'Direct ΔH°r / ΔCp' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setThermochemistryMode(opt.id)}
+                              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                thermoMode === opt.id
+                                  ? 'bg-background text-foreground border border-border shadow-2xs font-semibold'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              {lang === 'es' ? opt.es : opt.en}
+                            </button>
+                          ))}
+                        </div>
+
+                        {thermoMode === 'none' && (
+                          <p className="text-xs text-muted-foreground border-t border-border/60 pt-2.5 leading-relaxed">
+                            {lang === 'es'
+                              ? 'Sin datos químicos asociados. Si activas el cálculo de T₀ variable, HERMES detectará la falta de composición y aplicará automáticamente el método clásico de T₀ constante sin inventar datos.'
+                              : 'No chemical data attached. If variable T₀ is enabled, HERMES will detect missing composition data and safely apply the classic constant-T₀ solver without fabricating constants.'}
+                          </p>
+                        )}
+
+                        {thermoMode === 'direct' && (
+                          <div className="space-y-3 border-t border-border/60 pt-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                              <div className="space-y-1">
+                                <label className="text-xs text-muted-foreground font-medium">
+                                  ΔH°r (298.15 K) [MJ/kg]
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  value={thermo.deltaHRefJKg !== undefined ? Number((thermo.deltaHRefJKg / 1e6).toFixed(4)) : ''}
+                                  onChange={(e) => {
+                                    const mj = parseFloat(e.target.value);
+                                    setEditingPropellant({
+                                      ...editingPropellant,
+                                      thermochemistry: {
+                                        ...thermo,
+                                        mode: 'direct',
+                                        deltaHRefJKg: Number.isFinite(mj) ? mj * 1e6 : 0,
+                                      },
+                                    });
+                                  }}
+                                  className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-background border border-border rounded-lg focus:outline-none focus:border-primary"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-xs text-muted-foreground font-medium">
+                                  ΔCp (Prod − React) [J/kg·K]
+                                </label>
+                                <input
+                                  type="number"
+                                  step="1"
+                                  value={thermo.deltaCpRefJKgK ?? ''}
+                                  onChange={(e) => {
+                                    const dcp = parseFloat(e.target.value);
+                                    setEditingPropellant({
+                                      ...editingPropellant,
+                                      thermochemistry: {
+                                        ...thermo,
+                                        mode: 'direct',
+                                        deltaCpRefJKgK: Number.isFinite(dcp) ? dcp : 0,
+                                      },
+                                    });
+                                  }}
+                                  className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-background border border-border rounded-lg focus:outline-none focus:border-primary"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-xs text-muted-foreground font-medium">
+                                  {lang === 'es' ? 'Cp,prod (opc.) [J/kg·K]' : 'Cp,prod (opt.) [J/kg·K]'}
+                                </label>
+                                <input
+                                  type="number"
+                                  step="10"
+                                  placeholder="auto"
+                                  value={thermo.cpProdJKgK ?? ''}
+                                  onChange={(e) => {
+                                    const valStr = e.target.value.trim();
+                                    const cpP = valStr === '' ? undefined : parseFloat(valStr);
+                                    setEditingPropellant({
+                                      ...editingPropellant,
+                                      thermochemistry: {
+                                        ...thermo,
+                                        mode: 'direct',
+                                        cpProdJKgK: cpP !== undefined && Number.isFinite(cpP) ? cpP : undefined,
+                                      },
+                                    });
+                                  }}
+                                  className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-background border border-border rounded-lg focus:outline-none focus:border-primary"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-xs text-muted-foreground font-medium">
+                                  {lang === 'es' ? 'Referencia / Fuente' : 'Reference / Source'}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={thermo.source || ''}
+                                  placeholder="e.g. PROPEP / CEA"
+                                  onChange={(e) =>
+                                    setEditingPropellant({
+                                      ...editingPropellant,
+                                      thermochemistry: { ...thermo, mode: 'direct', source: e.target.value },
+                                    })
+                                  }
+                                  className="w-full px-2.5 py-1.5 text-sm bg-background border border-border rounded-lg focus:outline-none focus:border-primary"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {thermoMode === 'stoichiometry' && (
+                          <div className="space-y-3 border-t border-border/60 pt-3">
+                            <div className="space-y-1">
+                              <label className="text-xs text-muted-foreground font-medium">
+                                {lang === 'es' ? 'Fuente / Referencia estequiométrica' : 'Stoichiometric Source / Reference'}
+                              </label>
+                              <input
+                                type="text"
+                                value={thermo.source || ''}
+                                placeholder="e.g. NIST-JANAF / PROPEP / Lab"
+                                onChange={(e) =>
+                                  setEditingPropellant({
+                                    ...editingPropellant,
+                                    thermochemistry: { ...thermo, mode: 'stoichiometry', source: e.target.value },
+                                  })
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:border-primary"
+                              />
+                            </div>
+
+                            {(['reactants', 'products'] as const).map((side) => {
+                              const list = side === 'reactants' ? reactants : products;
+                              const catalog = side === 'reactants' ? reactantCatalog : productCatalog;
+                              const selectedId = side === 'reactants' ? selectedReactantId : selectedProductId;
+                              const setSelectedId = side === 'reactants' ? setSelectedReactantId : setSelectedProductId;
+
+                              return (
+                                <div key={side} className="space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold text-foreground">
+                                      {side === 'reactants'
+                                        ? lang === 'es' ? 'Reactivos (Entrada)' : 'Reactants'
+                                        : lang === 'es' ? 'Productos (Escape)' : 'Products'}
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <select
+                                        value={selectedId}
+                                        onChange={(e) => setSelectedId(e.target.value)}
+                                        className="px-2 py-1 text-[11px] bg-background border border-border rounded cursor-pointer max-w-[190px]"
+                                      >
+                                        {catalog.map((spItem) => (
+                                          <option key={spItem.id} value={spItem.id}>
+                                            {lang === 'es' ? spItem.nameEs : spItem.nameEn}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => addSpeciesFromCatalog(side, selectedId)}
+                                        className="px-2 py-1 text-[11px] font-semibold bg-primary/10 text-primary border border-primary/30 rounded hover:bg-primary/20 cursor-pointer whitespace-nowrap"
+                                      >
+                                        + {lang === 'es' ? 'Catálogo' : 'Catalog'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => addBlankSpecies(side)}
+                                        className="px-2 py-1 text-[11px] font-medium bg-background border border-border rounded hover:bg-muted cursor-pointer whitespace-nowrap"
+                                      >
+                                        + {lang === 'es' ? 'Manual' : 'Custom'}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div className="rounded-lg border border-border overflow-x-auto bg-background">
+                                    <table className="w-full text-[11px] font-mono tabular-nums">
+                                      <thead>
+                                        <tr className="bg-muted/40 border-b border-border text-[10px] text-muted-foreground">
+                                          <th className="py-1.5 px-2 text-left">{lang === 'es' ? 'Especie' : 'Species'}</th>
+                                          <th className="py-1.5 px-1.5 text-right">ν [mol]</th>
+                                          <th className="py-1.5 px-1.5 text-right">M [g/mol]</th>
+                                          <th className="py-1.5 px-1.5 text-right">ΔHf° [kJ/mol]</th>
+                                          <th className="py-1.5 px-1.5 text-right">Cp [J/mol·K]</th>
+                                          <th className="py-1.5 px-1 w-8"></th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-border/60">
+                                        {list.map((entry, idx) => (
+                                          <tr key={entry.id || `${side}-${idx}`}>
+                                            <td className="p-1 min-w-[95px]">
+                                              <input
+                                                type="text"
+                                                value={entry.formula}
+                                                onChange={(e) => updateSpeciesEntry(side, idx, 'formula', e.target.value)}
+                                                className="w-full px-1.5 py-0.5 text-[11px] bg-muted/30 border border-border rounded focus:outline-none focus:border-primary"
+                                              />
+                                            </td>
+                                            <td className="p-1 w-20">
+                                              <TableNumberInput
+                                                step="0.001"
+                                                value={entry.moles}
+                                                onChange={(v) => updateSpeciesEntry(side, idx, 'moles', v)}
+                                              />
+                                            </td>
+                                            <td className="p-1 w-22">
+                                              <TableNumberInput
+                                                step="0.01"
+                                                value={entry.mw_g_mol}
+                                                onChange={(v) => updateSpeciesEntry(side, idx, 'mw_g_mol', v)}
+                                              />
+                                            </td>
+                                            <td className="p-1 w-24">
+                                              <TableNumberInput
+                                                step="0.1"
+                                                value={entry.hf_kJ_mol}
+                                                onChange={(v) => updateSpeciesEntry(side, idx, 'hf_kJ_mol', v)}
+                                              />
+                                            </td>
+                                            <td className="p-1 w-22">
+                                              <TableNumberInput
+                                                step="0.1"
+                                                value={entry.cp_J_molK}
+                                                onChange={(v) => updateSpeciesEntry(side, idx, 'cp_J_molK', v)}
+                                              />
+                                            </td>
+                                            <td className="p-1 text-center">
+                                              <button
+                                                type="button"
+                                                onClick={() => removeSpeciesEntry(side, idx)}
+                                                className="p-1 text-red-500 hover:bg-red-500/10 rounded cursor-pointer"
+                                                title={t.btn_delete}
+                                              >
+                                                <Trash2 className="w-3 h-3" />
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </div>
+                              );
+                            })}
+
+                            {calc && (
+                              <div className="p-2.5 rounded-lg border border-border bg-background/80 space-y-1.5 font-mono text-[11px] tabular-nums">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span>
+                                    ΔH°r = <strong className="text-foreground">{(calc.deltaHRefJKg / 1e6).toFixed(3)} MJ/kg</strong>
+                                  </span>
+                                  <span>
+                                    ΔCp = <strong className="text-foreground">{calc.deltaCpRefJKgK.toFixed(1)} J/(kg·K)</strong>
+                                  </span>
+                                  <span
+                                    className={
+                                      calc.isMassBalanced
+                                        ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                                        : 'text-red-500 font-semibold'
+                                    }
+                                  >
+                                    {calc.isMassBalanced ? '●' : '✖'} Δm: {calc.massBalanceDiffPct >= 0 ? '+' : ''}
+                                    {calc.massBalanceDiffPct.toFixed(2)}%
+                                  </span>
+                                </div>
+                                {calc.equationText && (
+                                  <p className="text-[10px] text-muted-foreground truncate" title={calc.equationText}>
+                                    {calc.equationText}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                 </div>
 

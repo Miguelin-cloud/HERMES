@@ -639,10 +639,10 @@ export function getTourSequences(
           openModal: 'propellant',
           openModalTab: 'catalog',
           description: loc(
-            'Consulta los propulsantes de referencia con sus constantes (ρ, T₀, γ, M) y su tabla experimental de tramos [P_mín - P_máx] con pares a y n.',
-            'Inspect benchmark fuels with their thermochemical constants (ρ, T₀, γ, M) and piecewise [P_min - P_max] tables of a and n values.',
-            'Consultez les propergols de référence avec leurs constantes (ρ, T₀, γ, M) et leurs plages [P_min - P_max].',
-            'Consulta i propellenti standard con le relative costanti (ρ, T₀, γ, M) e le tabelle [P_min - P_max].'
+            'Consulta los propulsantes de referencia con sus constantes (ρ, T₀, γ, M), su tabla experimental de tramos [P_mín - P_máx] y —en los propulsores verificados— su lista fija de reactivos y productos químicos (ΔH°r y Cp).',
+            'Inspect benchmark fuels with their thermochemical constants (ρ, T₀, γ, M), piecewise [P_min - P_max] tables, and —for verified fuels— their fixed Reactants & Products breakdown (ΔH°r and Cp).',
+            'Consultez les propergols de référence avec leurs constantes (ρ, T₀, γ, M), plages [P_min - P_max] et tableaux fixes Réactifs & Produits.',
+            'Consulta i propellenti standard con costanti (ρ, T₀, γ, M), tabelle [P_min - P_max] ed elenchi fissi di Reagenti e Prodotti.'
           ),
         },
         {
@@ -726,13 +726,33 @@ export function getTourSequences(
           ),
         },
         {
+          id: 'propellant_thermochemistry_step',
+          targetSelector: '[data-tour="propellant-thermochemistry-card"]',
+          title: loc(
+            '7. Composición Química (Opcional · T₀ Variable)',
+            '7. Chemical Composition (Optional · Variable T₀)',
+            '7. Composition Chimique (Optionnel · T₀ Variable)',
+            '7. Composizione Chimica (Opzionale · T₀ Variabile)'
+          ),
+          category: loc('Termoquímica Opcional', 'Optional Chemistry', 'Chimie Optionnelle', 'Chimica Opzionale'),
+          tab: 'inputs',
+          openModal: 'propellant',
+          openModalTab: 'editor',
+          description: loc(
+            'Apartado opcional: añade reactivos y productos (o constantes ΔH°r/ΔCp directas) si deseas habilitar T₀(t) variable. Si se omite, al activar T₀(t) variable HERMES avisará y aplicará el método clásico de T₀ constante sin inventar datos.',
+            'Optional section: provide reactants and products (or direct ΔH°r/ΔCp constants) to enable variable chamber temperature T₀(t). If omitted, HERMES warns and safely falls back to classic constant T₀.',
+            'Section optionnelle : définissez réactifs/produits (ou ΔH°r/ΔCp directs) pour activer T₀(t) variable ; sinon, le modèle classique T₀ constante est appliqué.',
+            'Sezione opzionale: inserisci reagenti e prodotti (o costanti ΔH°r/ΔCp) per abilitare T₀(t) variabile; se omessa, viene usato il metodo classico a T₀ costante.'
+          ),
+        },
+        {
           id: 'propellant_curve_preview',
           targetSelector: '[data-tour="propellant-curve-card"]',
           title: loc(
-            '7. Curva r(P) en Tiempo Real',
-            '7. Live r(P) Curve Inspection',
-            '7. Courbe r(P) en Temps Réel',
-            '7. Curva r(P) in Tempo Reale'
+            '8. Curva r(P) en Tiempo Real',
+            '8. Live r(P) Curve Inspection',
+            '8. Courbe r(P) en Temps Réel',
+            '8. Curva r(P) in Tempo Reale'
           ),
           category: loc('Gráfica', 'Plot', 'Graphique', 'Grafico'),
           tab: 'inputs',
@@ -749,10 +769,10 @@ export function getTourSequences(
           id: 'propellant_save_action',
           targetSelector: '[data-tour="propellant-save-btn"]',
           title: loc(
-            '8. Guardar en Biblioteca de Propelentes',
-            '8. Save to Propellant Library',
-            '8. Enregistrer dans la Bibliothèque',
-            '8. Salva nella Libreria Propellenti'
+            '9. Guardar en Biblioteca de Propelentes',
+            '9. Save to Propellant Library',
+            '9. Enregistrer dans la Bibliothèque',
+            '9. Salva nella Libreria Propellenti'
           ),
           category: loc('Guardado', 'Save', 'Sauvegarde', 'Salvataggio'),
           tab: 'inputs',
@@ -922,10 +942,10 @@ export function getTourSequences(
         'Guida: Analisi Dettagliata della Combustione'
       ),
       description: loc(
-        'Explora las 4 subpestañas internas del motor: Áreas Ab(t), Ratio Klemmung Kn(t), Velocidad r(P) y Flujo Másico / Erosión G*.',
-        'Inspect all 4 internal combustion sub-tabs: Burning Areas Ab(t), Klemmung Ratio Kn(t), Burn Rate r(P), and Mass Flow / Erosive Flux.',
-        'Explorez les 4 sous-onglets : Aires Ab(t), Ratio Kn(t), Vitesse r(P) et Débit Massique / Érosion.',
-        'Esplora i 4 sotto-pannelli: Aree Ab(t), Rapporto Kn(t), Velocità r(P) e Portata Massica / Erosione.'
+        'Explora las 5 subpestañas internas del motor: Áreas Ab(t), Ratio Klemmung Kn(t), Velocidad r(P), Flujo Másico y Temperatura de Cámara T₀(t).',
+        'Inspect all 5 internal combustion sub-tabs: Burning Areas Ab(t), Klemmung Ratio Kn(t), Burn Rate r(P), Mass Flow / Flux, and Chamber Temp T₀(t).',
+        'Explorez les 5 sous-onglets : Aires Ab(t), Ratio Kn(t), Vitesse r(P), Débit Massique et Température T₀(t).',
+        'Esplora i 5 sotto-pannelli: Aree Ab(t), Rapporto Kn(t), Velocità r(P), Portata Massica e Temperatura T₀(t).'
       ),
       steps: [
         {
@@ -1008,6 +1028,26 @@ export function getTourSequences(
             'Confronta portata generata e scaricata, segue il consumo di massa e offre il pannello teorico tramite "Altre Info".'
           ),
         },
+        {
+          id: 'analysis_temperature_step',
+          targetSelector: '[data-tour="subtab-btn-temperature"]',
+          requiresResults: true,
+          analysisSubTab: 'temperature',
+          title: loc(
+            '5. Temperatura de Cámara T₀(t) y Cobertura Termoquímica',
+            '5. Chamber Temperature T₀(t) & Thermochemical Coverage',
+            '5. Température de Chambre T₀(t) & Couverture Thermochimique',
+            '5. Temperatura in Camera T₀(t) e Copertura Termochimica'
+          ),
+          category: loc('Subpestaña 5', 'Sub-tab 5', 'Sous-onglet 5', 'Sotto-pannello 5'),
+          tab: 'analysis',
+          description: loc(
+            'Visualiza T₀(t) durante combustión y enfriamiento en vaciado frente a la referencia clásica T₀ constante, junto con el desglose de ΔH°r y ΔCp por grano (o el aviso de respaldo a T₀ constante si falta composición).',
+            'Inspects transient chamber temperature T₀(t) across burn and blowdown against the classic constant-T₀ baseline, plus per-grain ΔH°r/ΔCp coverage or fallback status.',
+            'Affiche T₀(t) en combustion et vidange face à la référence T₀ constante, avec le détail ΔH°r/ΔCp par grain.',
+            'Mostra T₀(t) in combustione e scarico rispetto al riferimento T₀ costante, con dettaglio ΔH°r/ΔCp per grano.'
+          ),
+        },
       ],
     },
 
@@ -1047,22 +1087,22 @@ export function getTourSequences(
           ),
           bulletPoints: [
             loc(
-              'CSV (.csv): Serie temporal completa con paso dt (tiempo, presión, empuje Nakka y TTI, Kn, flujo másico y áreas) lista para Python o MATLAB.',
-              'CSV (.csv): Full time-stepped dataset (time, pressure, Nakka & TTI thrust, Kn, mass flow, areas) ready for Python or MATLAB.',
-              'CSV (.csv) : Série temporelle complète prête pour Python, MATLAB ou tableurs.',
-              'CSV (.csv): Serie temporale completa pronta per Python, MATLAB o fogli di calcolo.'
+              'CSV (.csv): Serie temporal completa con paso dt (tiempo, presión, empuje Nakka y TTI, Kn, flujo másico, áreas, más T₀(t) y Patm(h) si están activos).',
+              'CSV (.csv): Full time-stepped dataset (time, pressure, Nakka & TTI thrust, Kn, mass flow, areas, plus T₀(t) and Patm(h) when enabled) ready for Python or MATLAB.',
+              'CSV (.csv) : Série temporelle complète incluant T₀(t) et Patm(h) si activés, prête pour Python, MATLAB ou tableurs.',
+              'CSV (.csv): Serie temporale completa con T₀(t) e Patm(h) se attivi, pronta per Python, MATLAB o fogli di calcolo.'
             ),
             loc(
-              'Excel (.xlsx): Permite elegir disposición "Por Columnas" o "Por Filas" e incluye hoja de resumen y parámetros del motor.',
-              'Excel (.xlsx): Supports choosing "By Columns" or "By Rows" orientation with summary metrics and motor input sheets.',
-              'Excel (.xlsx) : Permet de choisir l’orientation "Par Colonnes" ou "Par Lignes" avec feuille de résumé.',
-              'Excel (.xlsx): Consente di scegliere l’orientamento "Per Colonne" o "Per Righe" con riepilogo e dati motore.'
+              'Excel (.xlsx): Disposición "Por Columnas" o "Por Filas", hoja de resumen, metadatos de modelos activos y columnas condicionales T₀(t)/Patm(h).',
+              'Excel (.xlsx): Supports "By Columns" or "By Rows" layout with summary metrics, active model metadata, and conditional T₀(t)/Patm(h) arrays.',
+              'Excel (.xlsx) : Orientation "Par Colonnes" ou "Par Lignes" avec métadonnées des modèles et séries T₀(t)/Patm(h).',
+              'Excel (.xlsx): Orientamento "Per Colonne" o "Per Righe" con metadati dei modelli e serie condizionali T₀(t)/Patm(h).'
             ),
             loc(
-              'Informe PDF (.pdf): Genera un informe técnico con título editable, gráficos de presión/empuje, tabla de granos y, si lo marcas, la sección de apogeo de Mission Control.',
-              'PDF Report (.pdf): Builds an engineering dossier with custom title, pressure/thrust plots, grain specs, and optional Mission Control flight summary.',
-              'Rapport PDF (.pdf) : Génère un dossier technique avec titre, courbes, géométries et résumé optionnel de vol.',
-              'Report PDF (.pdf): Genera un dossier tecnico con titolo personalizzato, grafici, geometria e riepilogo volo opzionale.'
+              'Informe PDF (.pdf): Dossier técnico con título editable, curvas P(t)/F(t), tabla de granos, gráfica T₀(t) si está activa y sección opcional de vuelo.',
+              'PDF Report (.pdf): Engineering dossier with custom title, P(t)/F(t) plots, grain specs, conditional T₀(t) chart, and optional flight summary.',
+              'Rapport PDF (.pdf) : Dossier technique avec titre, courbes, géométries, graphique T₀(t) conditionnel et résumé optionnel de vol.',
+              'Report PDF (.pdf): Dossier tecnico con titolo personalizzato, grafici, geometria, curva T₀(t) condizionale e riepilogo volo opzionale.'
             ),
           ],
         },
@@ -1623,18 +1663,18 @@ export function getTourSequences(
           targetSelector: '[data-tour="tab-trigger-analysis"]',
           requiresResults: true,
           title: loc(
-            '4. Simulate · Pestaña Análisis Detallado (4 Subvistas)',
-            '4. Simulate · Detailed Analysis Tab (4 Sub-views)',
-            '4. Simulate · Onglet Analyse Détaillée (4 Sous-vues)',
-            '4. Simulate · Pannello Analisi Dettagliata (4 Sotto-viste)'
+            '4. Simulate · Pestaña Análisis Detallado (5 Subvistas)',
+            '4. Simulate · Detailed Analysis Tab (5 Sub-views)',
+            '4. Simulate · Onglet Analyse Détaillée (5 Sous-vues)',
+            '4. Simulate · Pannello Analisi Dettagliata (5 Sotto-viste)'
           ),
           category: loc('Simulate · 3', 'Simulate · 3', 'Simulate · 3', 'Simulate · 3'),
           tab: 'analysis',
           description: loc(
-            'Desglosa internamente la combustión en 4 subpestañas: Áreas Ab(t) por cara y grano, Klemmung Kn(t), velocidad de quemado r(P) y flujo másico con comprobación de combustión erosiva.',
-            'Breaks down internal combustion into 4 sub-tabs: Burning Areas Ab(t) per face/grain, Klemmung Kn(t), regression rate r(P), and mass flow with erosive flux checks.',
-            'Détaille la combustion en 4 sous-onglets : Aires Ab(t), Ratio Kn(t), Vitesse r(P) et Débit massique / érosion.',
-            'Analizza la combustione interna in 4 sotto-pannelli: Aree Ab(t), Rapporto Kn(t), Velocità r(P) e Portata massica / erosione.'
+            'Desglosa internamente la combustión en 5 subpestañas: Áreas Ab(t) por cara y grano, Klemmung Kn(t), velocidad r(P), flujo másico con erosión y Temperatura de Cámara T₀(t).',
+            'Breaks down internal combustion into 5 sub-tabs: Burning Areas Ab(t) per face/grain, Klemmung Kn(t), regression rate r(P), mass flow, and Chamber Temp T₀(t).',
+            'Détaille la combustion en 5 sous-onglets : Aires Ab(t), Ratio Kn(t), Vitesse r(P), Débit massique et Température T₀(t).',
+            'Analizza la combustione interna in 5 sotto-pannelli: Aree Ab(t), Rapporto Kn(t), Velocità r(P), Portata massica e Temperatura T₀(t).'
           ),
         },
         {

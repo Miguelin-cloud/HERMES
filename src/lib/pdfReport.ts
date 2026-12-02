@@ -21,6 +21,7 @@ import {
 } from './grains';
 import { getGrainShapeLabel } from './grains/labels';
 import { Language, translations } from './i18n';
+import { resolvePropellantThermochemistry } from './thermochemistry';
 
 export interface PdfReportOptions {
   reportTitle?: string;
@@ -83,6 +84,16 @@ interface PdfLabels {
   rowKv: string;
   rowDt: string;
   rowPamb: string;
+  rowSimMode: string;
+  modeStaticWord: string;
+  modeCoupledWord: string;
+  rowBurnoutAlt: string;
+  rowT0Summary: string;
+  rowTempModel: string;
+  tempModeConstWord: string;
+  tempModeVarWord: string;
+  tempModeFallbackWord: string;
+  rowTempRefBurn: string;
   rowLiner: string;
   rowInhibitor: string;
   rowDt0: string;
@@ -109,6 +120,8 @@ interface PdfLabels {
   burnFacesRow: string;
   propThermoRow: string;
   stRobertRow: string;
+  thermoGrainRow: string;
+  thermoMissingShort: string;
   zonesWord: string;
   burnLegend: string;
   inhibLegend: string;
@@ -118,6 +131,8 @@ interface PdfLabels {
   pressureChartTitle: string;
   thrustChartTitle: string;
   massFlowChartTitle: string;
+  tempChartTitle: string;
+  patmChartTitle: string;
   altitudeChartTitleFull: string;
   altitudeChartTitleAscent: string;
   xAxisTime: string;
@@ -126,6 +141,8 @@ interface PdfLabels {
   yAxisThrust: string;
   yAxisMass: string;
   yAxisMassFlow: string;
+  yAxisTemp: string;
+  yAxisPatm: string;
   yAxisAltitude: string;
   seriesP0Gage: string;
   seriesThrustTti: string;
@@ -133,6 +150,9 @@ interface PdfLabels {
   seriesMprop: string;
   seriesMdotGen: string;
   seriesMdotNoz: string;
+  seriesTempK: string;
+  seriesTempNominal: string;
+  seriesPatm: string;
   seriesAltitude: string;
   apogeeAnnotationWord: string;
   // Mission control section
@@ -198,6 +218,16 @@ function getPdfLabels(lang: Language): PdfLabels {
       rowKv: 'Coeficiente Erosivo (kv)',
       rowDt: 'Paso de Tiempo (dt)',
       rowPamb: 'Presión Ambiental (Pamb)',
+      rowSimMode: 'Modo de Cálculo',
+      modeStaticWord: 'Estático (Banco)',
+      modeCoupledWord: 'Avanzado (Vuelo h(t))',
+      rowBurnoutAlt: 'Altitud en Burnout (AGL)',
+      rowT0Summary: 'Temp. Cámara T0 (Máx / Media)',
+      rowTempModel: 'Modelo Temp. Cámara (T0)',
+      tempModeConstWord: 'Clásico (T0 constante)',
+      tempModeVarWord: 'Variable T0(t) (Kirchhoff)',
+      tempModeFallbackWord: 'Clásico T0 const. (Sin comp.)',
+      rowTempRefBurn: 'Ref. Clásica / Burnout T0',
       rowLiner: 'Liner Térmico Interior',
       rowInhibitor: 'Inhibidor Exterior de Grano',
       rowDt0: 'Diámetro Garganta Inicial (Dt0)',
@@ -222,6 +252,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       burnFacesRow: 'Caras (EXT / INT / EXT.)',
       propThermoRow: 'Termo. (rho / T0 / k / M)',
       stRobertRow: 'Ley St. Robert (a, n)',
+      thermoGrainRow: 'Termoquímica (T0 Var.)',
+      thermoMissingShort: 'Sin comp. -> T0 const.',
       zonesWord: 'zonas',
       burnLegend: 'Quema',
       inhibLegend: 'Inhibido',
@@ -230,6 +262,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       pressureChartTitle: 'Presión Manométrica en Cámara vs Tiempo',
       thrustChartTitle: 'Empuje vs Tiempo (Ideal TTI vs Richard Nakka)',
       massFlowChartTitle: 'Masa de Propelente (mprop) y Gasto Másico vs Tiempo',
+      tempChartTitle: 'Temperatura de Gases en Cámara (T0) vs Tiempo',
+      patmChartTitle: 'Presión Ambiental Patm(h) vs Tiempo',
       altitudeChartTitleFull: 'Perfil de Altitud AGL vs Tiempo (Ascenso y Recuperación)',
       altitudeChartTitleAscent: 'Perfil de Altitud AGL vs Tiempo (Ascenso hasta Apogeo)',
       xAxisTime: 'Tiempo [s]',
@@ -238,6 +272,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       yAxisThrust: 'Empuje [N]',
       yAxisMass: 'Masa de Propelente mprop [kg]',
       yAxisMassFlow: 'Gasto Másico mdot [kg/s]',
+      yAxisTemp: 'Temperatura T0 [K]',
+      yAxisPatm: 'Presión Ambiental Patm [MPa]',
       yAxisAltitude: 'Altitud AGL [m]',
       seriesP0Gage: 'P0_man (MPa)',
       seriesThrustTti: 'Empuje TTI (N)',
@@ -245,6 +281,9 @@ function getPdfLabels(lang: Language): PdfLabels {
       seriesMprop: 'mprop (kg)',
       seriesMdotGen: 'mdot_gen (kg/s)',
       seriesMdotNoz: 'mdot_noz (kg/s)',
+      seriesTempK: 'T0(t) Kirchhoff (K)',
+      seriesTempNominal: 'Ref. Clásica (K)',
+      seriesPatm: 'Patm(h) (MPa)',
       seriesAltitude: 'Altitud AGL (m)',
       apogeeAnnotationWord: 'Apogeo',
       mcTableLeft: 'Rendimiento de Vuelo y Cinemática',
@@ -308,6 +347,16 @@ function getPdfLabels(lang: Language): PdfLabels {
       rowKv: 'Coefficient Érosif (kv)',
       rowDt: 'Pas de Temps (dt)',
       rowPamb: 'Pression Ambiante (Pamb)',
+      rowSimMode: 'Mode de Calcul',
+      modeStaticWord: 'Statique (Banc)',
+      modeCoupledWord: 'Avancé (Vol h(t))',
+      rowBurnoutAlt: 'Altitude Extinction (AGL)',
+      rowT0Summary: 'Temp. Chambre T0 (Max / Moy)',
+      rowTempModel: 'Modèle Temp. Chambre (T0)',
+      tempModeConstWord: 'Classique (T0 constante)',
+      tempModeVarWord: 'Variable T0(t) (Kirchhoff)',
+      tempModeFallbackWord: 'Classique T0 const. (Fallback)',
+      rowTempRefBurn: 'Réf. Classique / Extinction T0',
       rowLiner: 'Liner Thermique Interne',
       rowInhibitor: 'Inhibiteur Externe de Grain',
       rowDt0: 'Diamètre Col Initial (Dt0)',
@@ -332,6 +381,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       burnFacesRow: 'Faces (EXT / INT / BOUTS)',
       propThermoRow: 'Thermo. (rho / T0 / k / M)',
       stRobertRow: 'Loi St. Robert (a, n)',
+      thermoGrainRow: 'Thermochimie (T0 Var.)',
+      thermoMissingShort: 'Sans comp. -> T0 const.',
       zonesWord: 'zones',
       burnLegend: 'Combustion',
       inhibLegend: 'Inhibé',
@@ -340,6 +391,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       pressureChartTitle: 'Pression Relative Chambre vs Temps',
       thrustChartTitle: 'Poussée vs Temps (TTI Idéal vs Richard Nakka)',
       massFlowChartTitle: 'Masse Propergol (mprop) & Débits Massiques vs Temps',
+      tempChartTitle: 'Température des Gaz en Chambre (T0) vs Temps',
+      patmChartTitle: 'Pression Ambiante Patm(h) vs Temps',
       altitudeChartTitleFull: "Profil d'Altitude AGL vs Temps (Vol & Récupération)",
       altitudeChartTitleAscent: "Profil d'Altitude AGL vs Temps (Montée jusqu'à l'Apogée)",
       xAxisTime: 'Temps [s]',
@@ -348,6 +401,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       yAxisThrust: 'Poussée [N]',
       yAxisMass: 'Masse Propergol mprop [kg]',
       yAxisMassFlow: 'Débit Massique mdot [kg/s]',
+      yAxisTemp: 'Température T0 [K]',
+      yAxisPatm: 'Pression Ambiante Patm [MPa]',
       yAxisAltitude: 'Altitude AGL [m]',
       seriesP0Gage: 'P0_rel (MPa)',
       seriesThrustTti: 'Poussée TTI (N)',
@@ -355,6 +410,9 @@ function getPdfLabels(lang: Language): PdfLabels {
       seriesMprop: 'mprop (kg)',
       seriesMdotGen: 'mdot_gen (kg/s)',
       seriesMdotNoz: 'mdot_noz (kg/s)',
+      seriesTempK: 'T0(t) Kirchhoff (K)',
+      seriesTempNominal: 'Réf. Classique (K)',
+      seriesPatm: 'Patm(h) (MPa)',
       seriesAltitude: 'Altitude AGL (m)',
       apogeeAnnotationWord: 'Apogée',
       mcTableLeft: 'Performance de Vol & Cinématique',
@@ -418,6 +476,16 @@ function getPdfLabels(lang: Language): PdfLabels {
       rowKv: 'Coefficiente Erosivo (kv)',
       rowDt: 'Passo Temporale (dt)',
       rowPamb: 'Pressione Ambientale (Pamb)',
+      rowSimMode: 'Modalità Calcolo',
+      modeStaticWord: 'Statico (Banco)',
+      modeCoupledWord: 'Avanzato (Volo h(t))',
+      rowBurnoutAlt: 'Quota Burnout (AGL)',
+      rowT0Summary: 'Temp. Camera T0 (Max / Media)',
+      rowTempModel: 'Modello Temp. Camera (T0)',
+      tempModeConstWord: 'Classico (T0 costante)',
+      tempModeVarWord: 'Variabile T0(t) (Kirchhoff)',
+      tempModeFallbackWord: 'Classico T0 cost. (Fallback)',
+      rowTempRefBurn: 'Rif. Classica / Burnout T0',
       rowLiner: 'Liner Termico Interno',
       rowInhibitor: 'Inibitore Esterno Grano',
       rowDt0: 'Diametro Gola Iniziale (Dt0)',
@@ -442,6 +510,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       burnFacesRow: 'Facce (EST / INT / EST.)',
       propThermoRow: 'Termo. (rho / T0 / k / M)',
       stRobertRow: 'Legge St. Robert (a, n)',
+      thermoGrainRow: 'Termochimica (T0 Var.)',
+      thermoMissingShort: 'Senza comp. -> T0 cost.',
       zonesWord: 'zone',
       burnLegend: 'Comb.',
       inhibLegend: 'Inibito',
@@ -450,6 +520,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       pressureChartTitle: 'Pressione Relativa Camera vs Tempo',
       thrustChartTitle: 'Spinta vs Tempo (TTI Ideale vs Richard Nakka)',
       massFlowChartTitle: 'Massa Propellente (mprop) e Flussi di Massa vs Tempo',
+      tempChartTitle: 'Temperatura dei Gas in Camera (T0) vs Tempo',
+      patmChartTitle: 'Pressione Ambientale Patm(h) vs Tempo',
       altitudeChartTitleFull: 'Profilo Altitudine AGL vs Tempo (Volo e Recupero)',
       altitudeChartTitleAscent: 'Profilo Altitudine AGL vs Tempo (Salita fino ad Apogeo)',
       xAxisTime: 'Tempo [s]',
@@ -458,6 +530,8 @@ function getPdfLabels(lang: Language): PdfLabels {
       yAxisThrust: 'Spinta [N]',
       yAxisMass: 'Massa Propellente mprop [kg]',
       yAxisMassFlow: 'Flusso di Massa mdot [kg/s]',
+      yAxisTemp: 'Temperatura T0 [K]',
+      yAxisPatm: 'Pressione Ambientale Patm [MPa]',
       yAxisAltitude: 'Altitudine AGL [m]',
       seriesP0Gage: 'P0_rel (MPa)',
       seriesThrustTti: 'Spinta TTI (N)',
@@ -465,6 +539,9 @@ function getPdfLabels(lang: Language): PdfLabels {
       seriesMprop: 'mprop (kg)',
       seriesMdotGen: 'mdot_gen (kg/s)',
       seriesMdotNoz: 'mdot_noz (kg/s)',
+      seriesTempK: 'T0(t) Kirchhoff (K)',
+      seriesTempNominal: 'Rif. Classica (K)',
+      seriesPatm: 'Patm(h) (MPa)',
       seriesAltitude: 'Altitudine AGL (m)',
       apogeeAnnotationWord: 'Apogeo',
       mcTableLeft: 'Prestazioni di Volo e Cinematica',
@@ -527,6 +604,16 @@ function getPdfLabels(lang: Language): PdfLabels {
     rowKv: 'Erosive Factor (kv)',
     rowDt: 'Time Step (dt)',
     rowPamb: 'Ambient Pressure (Pamb)',
+    rowSimMode: 'Simulation Mode',
+    modeStaticWord: 'Static (Test Stand)',
+    modeCoupledWord: 'Advanced (Coupled Flight h(t))',
+    rowBurnoutAlt: 'Burnout Altitude (AGL)',
+    rowT0Summary: 'Chamber Temp T0 (Max / Avg)',
+    rowTempModel: 'Chamber Temp Model (T0)',
+    tempModeConstWord: 'Classic (Constant T0)',
+    tempModeVarWord: 'Variable T0(t) (Kirchhoff)',
+    tempModeFallbackWord: 'Classic Const. T0 (Fallback)',
+    rowTempRefBurn: 'Classic Ref / Burnout T0',
     rowLiner: 'Internal Thermal Liner',
     rowInhibitor: 'Outer Grain Inhibitor',
     rowDt0: 'Initial Throat Diameter (Dt0)',
@@ -551,6 +638,8 @@ function getPdfLabels(lang: Language): PdfLabels {
     burnFacesRow: 'Burn Faces (EXT/INT/END)',
     propThermoRow: 'Prop. Thermo (rho/T0/k/M)',
     stRobertRow: 'St. Robert (a, n)',
+    thermoGrainRow: 'Thermochemistry (Var. T0)',
+    thermoMissingShort: 'No comp. -> Const. T0',
     zonesWord: 'zones',
     burnLegend: 'Burn',
     inhibLegend: 'Inhib',
@@ -559,6 +648,8 @@ function getPdfLabels(lang: Language): PdfLabels {
     pressureChartTitle: 'Chamber Gauge Pressure vs Time',
     thrustChartTitle: 'Thrust vs Time (Ideal TTI vs Richard Nakka)',
     massFlowChartTitle: 'Propellant Mass (mprop) & Mass Flow Rates vs Time',
+    tempChartTitle: 'Chamber Gas Temperature (T0) vs Time',
+    patmChartTitle: 'Ambient Pressure Patm(h) vs Time',
     altitudeChartTitleFull: 'Altitude AGL vs Time (Ascent & Recovery Profile)',
     altitudeChartTitleAscent: 'Altitude AGL vs Time (Ascent to Apogee)',
     xAxisTime: 'Time [s]',
@@ -567,6 +658,8 @@ function getPdfLabels(lang: Language): PdfLabels {
     yAxisThrust: 'Thrust [N]',
     yAxisMass: 'Propellant Mass mprop [kg]',
     yAxisMassFlow: 'Mass Flow mdot [kg/s]',
+    yAxisTemp: 'Temperature T0 [K]',
+    yAxisPatm: 'Ambient Pressure Patm [MPa]',
     yAxisAltitude: 'Altitude AGL [m]',
     seriesP0Gage: 'P0_gage (MPa)',
     seriesThrustTti: 'Thrust TTI (N)',
@@ -574,6 +667,9 @@ function getPdfLabels(lang: Language): PdfLabels {
     seriesMprop: 'mprop (kg)',
     seriesMdotGen: 'mdot_gen (kg/s)',
     seriesMdotNoz: 'mdot_noz (kg/s)',
+    seriesTempK: 'T0(t) Kirchhoff (K)',
+    seriesTempNominal: 'Classic Ref (K)',
+    seriesPatm: 'Patm(h) (MPa)',
     seriesAltitude: 'Altitude AGL (m)',
     apogeeAnnotationWord: 'Apogee',
     mcTableLeft: 'Flight Performance & Kinematics',
@@ -2022,6 +2118,10 @@ export function buildPdfReportDocument(
   // 2. Inputs Tables (Chamber & Protection | De Laval Nozzle)
   y = drawSectionHeading(doc, labels.inputsSectionTitle, y);
 
+  const isVariableTemp = results.effectiveTemperatureMode === 'variable';
+  const isTempFallback =
+    results.temperatureMode === 'variable' && results.effectiveTemperatureMode !== 'variable';
+
   const chamberRows: Array<[string, string]> = [
     [labels.rowDc, `${motor.Dc.toFixed(2)} mm`],
     [labels.rowLc, `${motor.Lc.toFixed(1)} mm`],
@@ -2029,7 +2129,27 @@ export function buildPdfReportDocument(
     [labels.rowGstar, `${motor.Gstar}`],
     [labels.rowKv, `${motor.kv}`],
     [labels.rowDt, `${motor.paso_de_tiempo} s`],
-    [labels.rowPamb, `${motor.Pamb.toFixed(4)} MPa`],
+    [
+      labels.rowSimMode,
+      results.simulationMode === 'coupled' ? labels.modeCoupledWord : labels.modeStaticWord,
+    ],
+    [
+      labels.rowTempModel,
+      isVariableTemp
+        ? labels.tempModeVarWord
+        : isTempFallback
+          ? labels.tempModeFallbackWord
+          : labels.tempModeConstWord,
+    ],
+    [
+      labels.rowPamb,
+      results.simulationMode === 'coupled' && results.Patm_MPa && results.Patm_MPa.length > 0
+        ? `${(results.Patm_MPa[0] ?? motor.Pamb).toFixed(4)} -> ${(results.summary.Patm_min_MPa ?? motor.Pamb).toFixed(4)} MPa`
+        : `${motor.Pamb.toFixed(4)} MPa`,
+    ],
+    ...(results.simulationMode === 'coupled' && results.summary.burnoutAltitude_m !== undefined
+      ? [[labels.rowBurnoutAlt, `${results.summary.burnoutAltitude_m.toFixed(1)} m AGL`] as [string, string]]
+      : []),
     [
       labels.rowLiner,
       motor.hasLiner ? `${labels.enabledWord} (${motorStruct.linerThicknessMm.toFixed(1)} mm)` : labels.disabledWord,
@@ -2040,6 +2160,27 @@ export function buildPdfReportDocument(
         ? `${labels.enabledWord} (${motorStruct.inhibitorThicknessMm.toFixed(1)} mm)`
         : labels.disabledWord,
     ],
+    ...(isVariableTemp && results.T0_K && results.T0_K.length > 0
+      ? (() => {
+          const t0MaxK = results.summary.T0_max_K ?? Math.max(...results.T0_K!);
+          const t0AvgK =
+            results.summary.T0_avg_K ??
+            (() => {
+              const vals = results.T0_K!.filter((v) => v > 0);
+              return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+            })();
+          const rowsExtra: Array<[string, string]> = [
+            [labels.rowT0Summary, `${t0MaxK.toFixed(0)} K / ${t0AvgK.toFixed(0)} K`],
+          ];
+          if (results.summary.T0_nominal_K !== undefined || results.summary.T0_end_burn_K !== undefined) {
+            rowsExtra.push([
+              labels.rowTempRefBurn,
+              `${(results.summary.T0_nominal_K ?? 0).toFixed(0)} K / ${(results.summary.T0_end_burn_K ?? t0AvgK).toFixed(0)} K`,
+            ]);
+          }
+          return rowsExtra;
+        })()
+      : []),
   ];
 
   const expRatio = Math.pow(nozzle.Ds / Math.max(1e-6, nozzle.Dt0), 2);
@@ -2097,13 +2238,13 @@ export function buildPdfReportDocument(
     }
     const blockMassKg = ((initGeom.totalVolumeMm3 / 1000) * prop.rho * (g.rhorat || 1)) / 1000;
 
-    if (y + 56 > 280) {
+    if (y + 59 > 280) {
       doc.addPage();
       y = 28;
       y = drawSectionHeading(doc, `${labels.grainsSectionTitle} (${labels.contSuffix})`, y);
     }
 
-    const boxH = 52;
+    const boxH = 55;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.25);
@@ -2151,6 +2292,11 @@ export function buildPdfReportDocument(
       );
     }
 
+    const resolvedThermo = resolvePropellantThermochemistry(prop);
+    const thermoShortText = resolvedThermo.hasVerifiedData
+      ? `dHr=${(resolvedThermo.deltaHRefJKg / 1e6).toFixed(2)} MJ/kg, dCp=${resolvedThermo.deltaCpRefJKgK.toFixed(0)}`
+      : labels.thermoMissingShort;
+
     const detailRows: Array<[string, string]> = [
       g.shape === 10
         ? ['D0 / Deq / L0 / N', `${g.D0} / ${dEqMm.toFixed(1)} / ${g.L0} mm  (N=${g.N})`]
@@ -2166,20 +2312,21 @@ export function buildPdfReportDocument(
         labels.stRobertRow,
         `a=${prop.a.toFixed(3)}, n=${prop.n.toFixed(3)}${prop.pressureRanges?.length ? ` (${prop.pressureRanges.length} ${labels.zonesWord})` : ''}`,
       ],
+      [labels.thermoGrainRow, thermoShortText],
     ];
 
-    let dy = y + 9.5;
+    let dy = y + 9.2;
     detailRows.forEach(([dk, dv]) => {
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.2);
+      doc.setFontSize(7.1);
       doc.setTextColor(71, 85, 105);
       doc.text(sanitizePdfText(dk), 112, dy);
       doc.setFont('courier', 'bold');
       doc.setTextColor(15, 23, 42);
       doc.text(sanitizePdfText(dv), 193, dy, { align: 'right' });
       doc.setDrawColor(226, 232, 240);
-      doc.line(112, dy + 1.5, 193, dy + 1.5);
-      dy += 6.2;
+      doc.line(112, dy + 1.4, 193, dy + 1.4);
+      dy += 5.9;
     });
 
     y += boxH + 4;
@@ -2292,6 +2439,87 @@ export function buildPdfReportDocument(
 
   if (massFlowChartImg) {
     doc.addImage(massFlowChartImg, 'PNG', 14, y, 182, 68);
+    y += 72;
+  }
+
+  if (isVariableTemp && results.T0_K && results.T0_K.length > 0) {
+    let tMaxIdx = 0;
+    for (let i = 1; i < results.T0_K.length; i++) {
+      if (results.T0_K[i] > results.T0_K[tMaxIdx]) tMaxIdx = i;
+    }
+    const t0NominalVal = results.summary.T0_nominal_K ?? 0;
+    const t0ChartImg = renderEngineeringChartDataUrl({
+      title: labels.tempChartTitle,
+      xLabel: labels.xAxisTime,
+      yLeftLabel: labels.yAxisTemp,
+      series: [
+        {
+          label: labels.seriesTempK,
+          color: '#EA580C',
+          x: results.t,
+          y: results.T0_K.map((v) => Math.max(0, v)),
+        },
+        ...(t0NominalVal > 0
+          ? [
+              {
+                label: labels.seriesTempNominal,
+                color: '#64748B',
+                x: results.t,
+                y: results.t.map(() => t0NominalVal),
+                dashed: true,
+              },
+            ]
+          : []),
+      ],
+      peakAnnotation: {
+        text: `Tmax ${(results.T0_K[tMaxIdx] || 0).toFixed(0)} K @ ${(results.t[tMaxIdx] || 0).toFixed(2)}s`,
+        x: results.t[tMaxIdx] || 0,
+        y: Math.max(0, results.T0_K[tMaxIdx] || 0),
+        color: '#EA580C',
+      },
+    });
+    if (t0ChartImg) {
+      if (y + 72 > 278) {
+        doc.addPage();
+        y = 28;
+        y = drawSectionHeading(doc, `${labels.chartsSectionTitle} (${labels.contSuffix})`, y);
+      }
+      doc.addImage(t0ChartImg, 'PNG', 14, y, 182, 68);
+      y += 72;
+    }
+  }
+
+  if (results.simulationMode === 'coupled' && results.Patm_MPa && results.Patm_MPa.length > 0) {
+    const patmMin = results.summary.Patm_min_MPa ?? Math.min(...results.Patm_MPa);
+    const patmMax = results.summary.Patm_max_MPa ?? Math.max(...results.Patm_MPa);
+    const patmChartImg = renderEngineeringChartDataUrl({
+      title: labels.patmChartTitle,
+      xLabel: labels.xAxisTime,
+      yLeftLabel: labels.yAxisPatm,
+      series: [
+        {
+          label: labels.seriesPatm,
+          color: '#0284C7',
+          x: results.t,
+          y: results.Patm_MPa.map((v) => Math.max(0, v)),
+        },
+      ],
+      peakAnnotation: {
+        text: `Patm ${patmMax.toFixed(4)} -> ${patmMin.toFixed(4)} MPa`,
+        x: results.t[0] || 0,
+        y: Math.max(0, results.Patm_MPa[0] || patmMax),
+        color: '#0284C7',
+      },
+    });
+    if (patmChartImg) {
+      if (y + 72 > 278) {
+        doc.addPage();
+        y = 28;
+        y = drawSectionHeading(doc, `${labels.chartsSectionTitle} (${labels.contSuffix})`, y);
+      }
+      doc.addImage(patmChartImg, 'PNG', 14, y, 182, 68);
+      y += 72;
+    }
   }
 
   // =========================================================================

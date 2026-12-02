@@ -1,6 +1,16 @@
-import { SimulationInputs, SimulationResults, getPropellantData, getBurnRate, classifyMotor } from './types';
+import {
+  DEFAULT_PROPELLANTS,
+  SimulationInputs,
+  SimulationResults,
+  TemperatureMode,
+  getPropellantData,
+  getBurnRate,
+  classifyMotor,
+} from './types';
 import { getGrainModule, GrainRuntimeState } from './grains';
 import { computeCanonicalTTI } from './nozzleShock';
+import { computeStandardAtmosphere, createAscentStepper } from './apogee';
+import { T_REF_THERMO_K, checkMotorThermochemistryCoverage } from './thermochemistry';
 
 const G0_STANDARD = 9.80665;
 
@@ -63,7 +73,17 @@ export function calculateThroatErosion(
   return { Dt, At, ydero };
 }
 
-export function runSimulation({ motor, grains, nozzle, customPropellants, customGrainShapes, geometryQuality }: SimulationInputs): SimulationResults {
+export function runSimulation({
+  motor,
+  grains,
+  nozzle,
+  customPropellants,
+  customGrainShapes,
+  geometryQuality,
+  simulationMode = 'static',
+  temperatureMode = 'constant',
+  flightCoupling,
+}: SimulationInputs): SimulationResults {
   const t: number[] = [];
   const P0_MPa: number[] = [];
   const P0_gage: number[] = [];
@@ -73,14 +93,45 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
   const E_N: number[] = [];
   const E_kg: number[] = [];
 
+  const isCoupled = simulationMode === 'coupled' && Boolean(flightCoupling);
+  const padAtmo =
+    isCoupled && flightCoupling
+      ? computeStandardAtmosphere(
+          flightCoupling.launchAltitudeM,
+          flightCoupling.launchTempC,
+          flightCoupling.launchAltitudeM,
+          flightCoupling.launchPressurePa
+        )
+      : null;
+
   const Ntipos = grains.length;
-  const Patm = motor.Pamb > 0 ? motor.Pamb : 0.101325;
+  const Patm0 =
+    isCoupled && padAtmo
+      ? Math.max(1e-4, padAtmo.pressurePa / 1e6)
+      : motor.Pamb > 0
+        ? motor.Pamb
+        : 0.101325;
   const dt = motor.paso_de_tiempo;
 
   if (Ntipos === 0) throw new Error('No grains defined');
   if (!Number.isFinite(dt) || dt <= 0) {
     throw new Error('Time step (dt) must be strictly greater than zero');
   }
+
+  const allPropellantsForThermo = [...DEFAULT_PROPELLANTS, ...(customPropellants || [])];
+  const thermoCoverage = checkMotorThermochemistryCoverage(grains, allPropellantsForThermo);
+  const requestedTemperatureMode: TemperatureMode =
+    temperatureMode === 'variable' ? 'variable' : 'constant';
+  const canRunVariableTemp = requestedTemperatureMode === 'variable' && thermoCoverage.isComplete;
+  const effectiveTemperatureMode: TemperatureMode = canRunVariableTemp ? 'variable' : 'constant';
+  const temperatureFallbackReason =
+    requestedTemperatureMode === 'variable' && !thermoCoverage.isComplete
+      ? 'missing_propellant_composition'
+      : null;
+  const missingThermoPropellants =
+    requestedTemperatureMode === 'variable' && !thermoCoverage.isComplete
+      ? thermoCoverage.missingPropellants
+      : [];
 
   const state: GrainRuntimeState[] = grains.map((g) => {
     const prop = getPropellantData(g.propellantType, customPropellants);
@@ -94,6 +145,22 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     });
   });
 
+  const thermochemistrySummary = state.map((s, gIdx) => {
+    const resolved = thermoCoverage.perGrainThermo[gIdx];
+    return {
+      grainIndex: gIdx + 1,
+      propellantName: s.prop.name,
+      mode: resolved ? resolved.mode : ('none' as const),
+      source: resolved ? resolved.sourceLabel : 'Sin composición química',
+      ...(resolved?.hasVerifiedData
+        ? {
+            deltaHRefJKg: resolved.deltaHRefJKg,
+            deltaCpRefJKgK: resolved.deltaCpRefJKgK,
+          }
+        : {}),
+    };
+  });
+
   const initialGrainMasses = state.map((s) => Math.max(0, s.mg));
   const initialMassTotal = initialGrainMasses.reduce((sum, m) => sum + m, 0);
 
@@ -102,7 +169,31 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
 
   let current_t = 0;
   let mgra_total_val = initialMassTotal;
-  let P0 = Patm;
+  let currentPatm = Patm0;
+  let currentAltM = 0;
+  let P0 = Patm0;
+
+  const ascentStepper =
+    isCoupled && flightCoupling
+      ? createAscentStepper({
+          dryRocketMassKg: flightCoupling.dryRocketMassKg,
+          rocketDiameterM: flightCoupling.rocketDiameterM,
+          launchAltitudeM: flightCoupling.launchAltitudeM,
+          launchTempC: flightCoupling.launchTempC,
+          launchPressurePa: flightCoupling.launchPressurePa,
+          flightPathAngleDeg: flightCoupling.flightPathAngleDeg,
+          railLengthM: flightCoupling.railLengthM,
+          windSpeedMs: flightCoupling.windSpeedMs,
+          machRef: flightCoupling.machRef,
+          cdRef: flightCoupling.cdRef,
+        })
+      : null;
+  if (ascentStepper) {
+    ascentStepper.reset(0);
+  }
+  let groundImpactedDuringBurn = false;
+  let prevStepThrustN = 0;
+  let prevStepMassKg = (flightCoupling?.dryRocketMassKg ?? 0) + initialMassTotal;
 
   // Volumen neto disponible en cámara descontando liner térmico interior e inhibidor exterior del grano
   const linerThickMm = motor.hasLiner ? Math.max(0, Number(motor.linerThickness ?? 0) || 0) : 0;
@@ -131,21 +222,36 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
   let T0real_total = state[0] ? state[0].prop.T0 * motor.etac : 1710 * motor.etac;
   let k_total = state[0]?.prop.k || 1.13;
 
+  let prev_T0 = state[0] ? state[0].prop.T0 * motor.etac : 1710 * motor.etac;
+  let prev_mnoz_kgs = 0;
+  const firstThermo = thermoCoverage.perGrainThermo[0];
+  let last_Cv_eff =
+    firstThermo?.hasVerifiedData &&
+    firstThermo.cpProdJKgK !== undefined &&
+    firstThermo.cpProdJKgK > R_total * 1.01
+      ? Math.max(R_total * 0.5, firstThermo.cpProdJKgK - R_total)
+      : k_total > 1.001
+        ? R_total / (k_total - 1)
+        : R_total * 2;
+
   let step = 0;
   const hist: any[] = [];
   let k_sum_steps = 0;
   let k_active_count = 0;
 
   const initial_total_Ab = state.reduce((sum, s) => sum + s.Ab, 0);
-  const { a: a0, n: n0 } = getBurnRate(Patm, state[0]?.propellantType || 1, customPropellants);
-  const initial_r = initial_total_Ab > 1e-9 ? a0 * Math.pow(Patm, n0) : 0;
+  const { a: a0, n: n0 } = getBurnRate(Patm0, state[0]?.propellantType || 1, customPropellants);
+  const initial_r = initial_total_Ab > 1e-9 ? a0 * Math.pow(Patm0, n0) : 0;
 
   hist.push({
     t: 0,
-    P0_MPa: Patm,
+    P0_MPa: Patm0,
     P0_gage: 0,
+    Patm_MPa: Patm0,
+    h_agl_m: 0,
     mgra_total: mgra_total_val,
     T0real_total: (state[0]?.prop.T0 || 1710) * motor.etac,
+    T0_nominal_step: (state[0]?.prop.T0 || 1710) * motor.etac,
     R_total,
     k_total: state[0]?.prop.k || 1.13,
     At_total_val: At0,
@@ -181,6 +287,8 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     let burningRateSum = 0;
     let burningGrainsCount = 0;
     let weightedProgressSum = 0;
+    let sum_mgen_inflow_W = 0;
+    let sum_mgen_Cv = 0;
 
     for (let gIdx = 0; gIdx < state.length; gIdx++) {
       const s = state[gIdx];
@@ -238,6 +346,23 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
       total_mgen += mgen;
       total_molesb += molesb_s;
 
+      if (canRunVariableTemp && mgen > 0) {
+        const thermo_u = thermoCoverage.perGrainThermo[gIdx];
+        if (thermo_u?.hasVerifiedData) {
+          const R_u = s.prop.M > 0 ? 8314 / s.prop.M : 8314 / 40;
+          const k_u = s.prop.k > 1.001 ? s.prop.k : 1.13;
+          const Cp_gas_u = (R_u * k_u) / (k_u - 1);
+          const Cp_eff_u =
+            thermo_u.cpProdJKgK !== undefined && thermo_u.cpProdJKgK > R_u * 1.01
+              ? thermo_u.cpProdJKgK
+              : Cp_gas_u;
+          const Cv_eff_u = Math.max(R_u * 0.5, Cp_eff_u - R_u);
+          const dH_eff_u = motor.etac * thermo_u.deltaHRefJKg;
+          sum_mgen_inflow_W += mgen * (dH_eff_u + Cp_eff_u * T_REF_THERMO_K);
+          sum_mgen_Cv += mgen * Cv_eff_u;
+        }
+      }
+
       sum_mg += s.mg;
       sum_k_moles += molesb_s * s.prop.k;
       sum_M_moles += molesb_s * s.prop.M;
@@ -254,9 +379,36 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     const M_total = total_molesb > 0 ? sum_M_moles / total_molesb : state[0].prop.M;
     k_total = total_molesb > 0 ? sum_k_moles / total_molesb : state[0].prop.k;
     const T0_total = total_molesb > 0 ? sum_T0_moles / total_molesb : state[0].prop.T0;
+    const T0_nominal_step = T0_total * motor.etac;
 
     R_total = M_total > 0 ? 8314 / M_total : 8314 / state[0].prop.M;
-    T0real_total = T0_total * motor.etac;
+
+    if (canRunVariableTemp) {
+      const kSafe = k_total > 1.001 ? k_total : 1.13;
+      const Cv_gas_fallback = Math.max(1e-6, R_total / (kSafe - 1));
+      const Cv_mix =
+        total_mgen > 0 && sum_mgen_Cv > 0
+          ? sum_mgen_Cv / total_mgen
+          : last_Cv_eff > 1e-3
+            ? last_Cv_eff
+            : Cv_gas_fallback;
+      last_Cv_eff = Cv_mix;
+      const m_g_before = msto_total_acc;
+      if (m_g_before < 1e-6 || total_mgen <= 0 || sum_mgen_Cv <= 0) {
+        T0real_total = prev_T0;
+      } else {
+        const num = m_g_before * Cv_mix * prev_T0 + dt * sum_mgen_inflow_W;
+        const den =
+          m_g_before * Cv_mix +
+          dt * total_mgen * Cv_mix +
+          prev_mnoz_kgs * R_total * dt;
+        T0real_total =
+          den > 1e-9 ? Math.max(288.15, Math.min(6000, num / den)) : prev_T0;
+      }
+      prev_T0 = T0real_total;
+    } else {
+      T0real_total = T0_nominal_step;
+    }
 
     if (total_molesb > 0) {
       k_sum_steps += k_total;
@@ -291,11 +443,13 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
       msto_total_acc = Math.max(0, msto_total_acc + total_mgen * dt);
     }
 
+    const stepPatm = currentPatm;
     const rhoprod = Math.max(0, msto_total_acc / Vfree_total);
     P0_prod_Pa = rhoprod * R_total * T0real_total;
-    P0 = P0_prod_Pa / 1e6 + Patm;
+    P0 = P0_prod_Pa / 1e6 + stepPatm;
 
     const mnoz_total = P0_prod_Pa * K_noz;
+    prev_mnoz_kgs = mnoz_total;
     const step_total_Ab = state.reduce((sum, s) => sum + s.Ab, 0);
     const step_dominant_r = burningGrainsCount > 0 ? burningRateSum / burningGrainsCount : 0;
     const step_Kn = At_total_val > 0 ? step_total_Ab / At_total_val : 0;
@@ -303,9 +457,12 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     hist.push({
       t: current_t,
       P0_MPa: P0,
-      P0_gage: P0 - Patm,
+      P0_gage: P0 - stepPatm,
+      Patm_MPa: stepPatm,
+      h_agl_m: currentAltM,
       mgra_total: mgra_total_val,
       T0real_total,
+      T0_nominal_step,
       R_total,
       k_total,
       At_total_val,
@@ -321,18 +478,72 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
       grains_Ab: state.map((s) => s.Ab),
       isBurningStep: total_mgen > 0 || step_total_Ab > 1e-9,
     });
+
+    if (isCoupled && ascentStepper && flightCoupling && !groundImpactedDuringBurn) {
+      const stepThrustN =
+        P0 <= stepPatm + 0.0001
+          ? 0
+          : computeCanonicalTTI({
+              P0_MPa: P0,
+              Patm_MPa: stepPatm,
+              At_mm2: At_total_val,
+              Ae_mm2: Ae,
+              k: k_total,
+              R_tot: R_total,
+              T0r_K: T0real_total,
+              alphaDeg: nozzle.alpha,
+              etanoz: nozzle.etanoz,
+            }).TTI_Thrust_N;
+      const currMassKg = flightCoupling.dryRocketMassKg + mgra_total_val;
+      const stepRes = ascentStepper.step(
+        dt,
+        prevStepThrustN,
+        stepThrustN,
+        prevStepMassKg,
+        currMassKg,
+        current_t
+      );
+      prevStepThrustN = stepThrustN;
+      prevStepMassKg = currMassKg;
+      if (stepRes.impactedGround) {
+        groundImpactedDuringBurn = true;
+        currentAltM = 0;
+        currentPatm = Patm0;
+      } else {
+        currentAltM = stepRes.h;
+        currentPatm = Math.max(1e-4, stepRes.pressurePa / 1e6);
+      }
+    }
   }
 
   // Post combustión (Vaciado físico de cámara por conservación diferencial dm_gas/dt = -lambda * m_gas)
   const k_enfriamiento = 0.02;
   let T02real_total = T0real_total;
   let m_gas_blowdown = msto_total_acc;
+  let prev_mnoz_blow = prev_mnoz_kgs;
   const final_At_total_val = state[0]?.At || At0;
+  const blowdownNominalT0 = (state[0]?.prop.T0 || 1710) * motor.etac;
 
-  while (P0 - Patm > 0.01 && current_t < 600.0 && step < 2500000) {
+  while (P0 - currentPatm > 0.01 && current_t < 600.0 && step < 2500000) {
     step++;
     current_t += dt;
-    T02real_total = Math.max(288.15, T02real_total * Math.exp(-k_enfriamiento * dt));
+
+    if (canRunVariableTemp) {
+      const Cv_post =
+        last_Cv_eff > 1e-3
+          ? last_Cv_eff
+          : k_total > 1.001
+            ? R_total / (k_total - 1)
+            : R_total * 2;
+      const m_g_blow_before = m_gas_blowdown;
+      T02real_total = Math.max(
+        288.15,
+        (m_g_blow_before * Cv_post * T02real_total) /
+          Math.max(1e-9, m_g_blow_before * Cv_post + dt * prev_mnoz_blow * R_total)
+      );
+    } else {
+      T02real_total = Math.max(288.15, T02real_total * Math.exp(-k_enfriamiento * dt));
+    }
 
     const K_noz_blow =
       (final_At_total_val / 1e6) *
@@ -343,15 +554,20 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     m_gas_blowdown = m_gas_blowdown * Math.exp(-lambda_blow * dt);
     const rhoprod_blow = Math.max(0, m_gas_blowdown / Vfree_total);
     const P0_gage_Pa_blow = rhoprod_blow * R_total * T02real_total;
-    P0 = P0_gage_Pa_blow / 1e6 + Patm;
+    const stepPatm = currentPatm;
+    P0 = P0_gage_Pa_blow / 1e6 + stepPatm;
     const post_mnoz = Math.max(0, P0_gage_Pa_blow * K_noz_blow);
+    prev_mnoz_blow = post_mnoz;
 
     hist.push({
       t: current_t,
       P0_MPa: P0,
-      P0_gage: P0 - Patm,
+      P0_gage: P0 - stepPatm,
+      Patm_MPa: stepPatm,
+      h_agl_m: currentAltM,
       mgra_total: mgra_total_val,
       T0real_total: T02real_total,
+      T0_nominal_step: blowdownNominalT0,
       R_total,
       k_total,
       At_total_val: final_At_total_val,
@@ -367,6 +583,42 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
       grains_Ab: hist[hist.length - 1]?.grains_Ab || grains.map(() => 0),
       isBurningStep: false,
     });
+
+    if (isCoupled && ascentStepper && flightCoupling && !groundImpactedDuringBurn) {
+      const stepThrustN =
+        P0 <= stepPatm + 0.0001
+          ? 0
+          : computeCanonicalTTI({
+              P0_MPa: P0,
+              Patm_MPa: stepPatm,
+              At_mm2: final_At_total_val,
+              Ae_mm2: Ae,
+              k: k_total,
+              R_tot: R_total,
+              T0r_K: T02real_total,
+              alphaDeg: nozzle.alpha,
+              etanoz: nozzle.etanoz,
+            }).TTI_Thrust_N;
+      const currMassKg = flightCoupling.dryRocketMassKg + mgra_total_val;
+      const stepRes = ascentStepper.step(
+        dt,
+        prevStepThrustN,
+        stepThrustN,
+        prevStepMassKg,
+        currMassKg,
+        current_t
+      );
+      prevStepThrustN = stepThrustN;
+      prevStepMassKg = currMassKg;
+      if (stepRes.impactedGround) {
+        groundImpactedDuringBurn = true;
+        currentAltM = 0;
+        currentPatm = Patm0;
+      } else {
+        currentAltM = stepRes.h;
+        currentPatm = Math.max(1e-4, stepRes.pressurePa / 1e6);
+      }
+    }
   }
 
   // Variables de seguimiento de performance
@@ -392,6 +644,16 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
   const mdot_gen_arr: number[] = [];
   const mdot_noz_arr: number[] = [];
   const Ab_total_arr: number[] = [];
+  const T0_K_arr: number[] = [];
+  const Patm_MPa_arr: number[] = [];
+  const flightAltitude_m_arr: number[] = [];
+  let T0_max_K = 0;
+  let T0_sum_K = 0;
+  let T0_nominal_sum_K = 0;
+  let T0_end_burn_K = (state[0]?.prop.T0 || 1710) * motor.etac;
+  let Patm_min_MPa = Patm0;
+  let Patm_max_MPa = Patm0;
+  let burnoutAltitude_m = 0;
 
   const grains_x: number[][] = grains.map(() => []);
   const grains_Abc: number[][] = grains.map(() => []);
@@ -402,12 +664,17 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
   for (let i = 0; i < hist.length; i++) {
     const h = hist[i];
     const P0_step = h.P0_MPa;
+    const stepPatm = h.Patm_MPa ?? Patm0;
+    const stepAltM = h.h_agl_m ?? 0;
     const T0r = h.T0real_total;
     const R_tot = h.R_total;
     const k = h.k_total;
     const At_val = h.At_total_val;
 
-    if (i === 0 || P0_step <= Patm + 0.0001) {
+    if (stepPatm < Patm_min_MPa) Patm_min_MPa = stepPatm;
+    if (stepPatm > Patm_max_MPa) Patm_max_MPa = stepPatm;
+
+    if (i === 0 || P0_step <= stepPatm + 0.0001) {
       t.push(h.t);
       P0_MPa.push(h.P0_MPa);
       P0_gage.push(h.P0_gage);
@@ -423,6 +690,12 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
       mdot_gen_arr.push(h.mgen_kgs ?? 0);
       mdot_noz_arr.push(h.mnoz_kgs ?? 0);
       Ab_total_arr.push(h.Ab_total ?? 0);
+      T0_K_arr.push(T0r ?? 0);
+      if (isCoupled) {
+        Patm_MPa_arr.push(stepPatm);
+        flightAltitude_m_arr.push(stepAltM);
+      }
+      if (T0r > T0_max_K) T0_max_K = T0r;
 
       for (let g = 0; g < grains.length; g++) {
         grains_x[g].push(h.grains_x?.[g] ?? 0);
@@ -437,7 +710,7 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     // Teoría de Toberas Ideales (TTI) compartida con visor 2D
     const tti = computeCanonicalTTI({
       P0_MPa: P0_step,
-      Patm_MPa: Patm,
+      Patm_MPa: stepPatm,
       At_mm2: At_val,
       Ae_mm2: Ae,
       k,
@@ -451,7 +724,7 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     // Modelo clásico Richard Nakka (referencia comparativa)
     const exprat_i = Math.max(1.0, Ae / At_val);
     let Pe_RN = P0_step / Math.pow(1 + ((k - 1) / 2) * tti.Ms2 * tti.Ms2, k / (k - 1));
-    if (Pe_RN < Patm) Pe_RN = Patm;
+    if (Pe_RN < stepPatm) Pe_RN = stepPatm;
 
     const Pe_P0 = Math.max(0, Math.min(1, Pe_RN / P0_step));
     const momentum_CF_RN = Math.sqrt(
@@ -459,7 +732,7 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
         Math.pow(2 / (k + 1), (k + 1) / (k - 1)) *
         (1 - Math.pow(Pe_P0, (k - 1) / k))
     );
-    const pressure_CF_RN = ((Pe_RN - Patm) / P0_step) * exprat_i;
+    const pressure_CF_RN = ((Pe_RN - stepPatm) / P0_step) * exprat_i;
     const CF_RN = nozzle.etanoz * momentum_CF_RN + pressure_CF_RN;
     const F_RN_N = Number.isNaN(CF_RN) ? 0 : Math.max(0, CF_RN * (At_val / 1e6) * (P0_step * 1e6));
 
@@ -478,6 +751,12 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     mdot_gen_arr.push(h.mgen_kgs ?? 0);
     mdot_noz_arr.push(h.mnoz_kgs ?? 0);
     Ab_total_arr.push(h.Ab_total ?? 0);
+    T0_K_arr.push(T0r ?? 0);
+    if (isCoupled) {
+      Patm_MPa_arr.push(stepPatm);
+      flightAltitude_m_arr.push(stepAltM);
+    }
+    if (T0r > T0_max_K) T0_max_K = T0r;
 
     for (let g = 0; g < grains.length; g++) {
       grains_x[g].push(h.grains_x?.[g] ?? 0);
@@ -494,12 +773,16 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
       P_sum += h.P0_gage;
       active_burn_steps++;
       t_quemado = h.t;
+      burnoutAltitude_m = stepAltM;
       if (h.Kn > Kn_max) Kn_max = h.Kn;
       if (h.r_burn > r_max) r_max = h.r_burn;
       if (h.mgen_kgs > mdot_max) mdot_max = h.mgen_kgs;
       Kn_sum += h.Kn;
       r_sum += h.r_burn;
       mdot_sum += h.mgen_kgs;
+      T0_sum_K += T0r ?? 0;
+      T0_nominal_sum_K += h.T0_nominal_step ?? T0r ?? 0;
+      T0_end_burn_K = T0r ?? T0_end_burn_K;
       Kn_final = h.Kn;
     }
     if (TTI_Thrust_N > 1) t_fin = h.t;
@@ -517,6 +800,11 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
   const Kn_avg = active_burn_steps > 0 ? Kn_sum / active_burn_steps : Kn_arr[0] || 0;
   const r_avg = active_burn_steps > 0 ? r_sum / active_burn_steps : r_burn_arr[0] || 0;
   const mdot_avg = active_burn_steps > 0 ? mdot_sum / active_burn_steps : 0;
+  const T0_avg_K = active_burn_steps > 0 ? T0_sum_K / active_burn_steps : T0_K_arr[0] || 0;
+  const T0_nominal_K =
+    active_burn_steps > 0
+      ? T0_nominal_sum_K / active_burn_steps
+      : (state[0]?.prop.T0 || 1710) * motor.etac;
 
   const Isp_total_s = initialMassTotal > 0 ? It_total_N_s / (G0_STANDARD * initialMassTotal) : 0;
   const motorClass = classifyMotor(It_total_N_s);
@@ -558,12 +846,20 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
     propellantType: dominantPropellantType,
     customPropellants,
     customGrainShapes,
+    simulationMode: isCoupled ? 'coupled' : 'static',
+    temperatureMode: requestedTemperatureMode,
+    effectiveTemperatureMode,
+    temperatureFallbackReason,
+    missingThermoPropellants,
+    thermochemistrySummary,
     Kn: Kn_arr,
     At_mm2: At_mm2_arr,
     r_burn: r_burn_arr,
     mdot_gen: mdot_gen_arr,
     mdot_noz: mdot_noz_arr,
     Ab_total: Ab_total_arr,
+    T0_K: T0_K_arr,
+    ...(isCoupled ? { Patm_MPa: Patm_MPa_arr, flightAltitude_m: flightAltitude_m_arr } : {}),
     summary: {
       Pmax_MPa,
       Pmed_MPa,
@@ -585,6 +881,17 @@ export function runSimulation({ motor, grains, nozzle, customPropellants, custom
       mdot_max,
       mdot_avg,
       initial_mass_g: initialMassTotal * 1000,
+      T0_max_K,
+      T0_avg_K,
+      T0_nominal_K,
+      T0_end_burn_K,
+      ...(isCoupled
+        ? {
+            Patm_min_MPa,
+            Patm_max_MPa,
+            burnoutAltitude_m,
+          }
+        : {}),
     },
   };
 }
