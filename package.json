@@ -4,6 +4,7 @@
   "version": "2.1.0",
   "description": "HERMES Solid Rocket Motor Numerical Simulator & Smart Search Engine v2.1.0",
   "author": "Miguel Tejera Lesmes (COHETEROS)",
+  "license": "UNLICENSED",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -65,7 +66,7 @@
   "build": {
     "appId": "com.hermes.simulator",
     "productName": "HERMES V2.1.0",
-    "copyright": "Copyright © 2026 COHETEROS",
+    "copyright": "Copyright © 2026 Miguel Tejera Lesmes · COHETEROS",
     "asar": true,
     "beforeBuild": "./electron/beforeBuild.cjs",
     "directories": {

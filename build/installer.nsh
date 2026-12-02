@@ -1,8 +1,10 @@
-; COHETEROS / HERMES V2.1.0 Windows NSIS Installer Customization
+; HERMES V2.1.0 Windows NSIS Installer Customization
+; Author: Miguel Tejera Lesmes (COHETEROS) | Copyright (c) 2026 Miguel Tejera Lesmes
+; Updated: 2026-12-02
 ; Referenced via package.json -> build.nsis.include
 
 !macro customHeader
-  BrandingText "COHETEROS · info@coheteros.com"
+  BrandingText "HERMES · Miguel Tejera Lesmes · COHETEROS"
 !macroend
 
 !macro customWelcomePage

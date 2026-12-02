@@ -1,4 +1,12 @@
 /**
+ * @file HERMES V2.1.0 — High Efficiency Rocket Motor Emulation System
+ * @author Miguel Tejera Lesmes (COHETEROS)
+ * @copyright Copyright (c) 2026 Miguel Tejera Lesmes. All rights reserved.
+ * @updated 2026-12-02
+ * @license Proprietary — Academic & Experimental Use Only (info@coheteros.com)
+ */
+
+/**
  * HERMES Access & Offline Nominal Licensing Utility
  * Supports:
  * 1) Asymmetric Ed25519 Signed Nominal Licenses (100% offline, unlimited lifetime)

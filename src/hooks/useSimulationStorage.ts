@@ -1,3 +1,11 @@
+/**
+ * @file HERMES V2.1.0 — High Efficiency Rocket Motor Emulation System
+ * @author Miguel Tejera Lesmes (COHETEROS)
+ * @copyright Copyright (c) 2026 Miguel Tejera Lesmes. All rights reserved.
+ * @updated 2026-12-02
+ * @license Proprietary — Academic & Experimental Use Only (info@coheteros.com)
+ */
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CustomGrainShape, CustomPropellant, DEFAULT_PROPELLANTS, GrainInput, MotorInput, NozzleInput, SimulationMode, TemperatureMode } from '../lib/types';
 import { MissionControlSnapshot } from '../lib/missionControlStorage';

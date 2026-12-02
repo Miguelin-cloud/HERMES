@@ -1,3 +1,11 @@
+/**
+ * @file HERMES V2.1.0 — High Efficiency Rocket Motor Emulation System
+ * @author Miguel Tejera Lesmes (COHETEROS)
+ * @copyright Copyright (c) 2026 Miguel Tejera Lesmes. All rights reserved.
+ * @updated 2026-12-02
+ * @license Proprietary — Academic & Experimental Use Only (info@coheteros.com)
+ */
+
 const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -354,10 +362,14 @@ if (!gotTheLock) {
       win.webContents.openDevTools();
     } else {
       win.setMenu(null);
+      win.webContents.on('context-menu', (event) => {
+        event.preventDefault();
+      });
       win.webContents.on('before-input-event', (event, input) => {
         const key = (input.key || '').toLowerCase();
         const isInspectorCombo =
           key === 'f12' ||
+          ((input.control || input.meta) && key === 'u') ||
           ((input.control || input.meta) && input.shift && (key === 'i' || key === 'j' || key === 'c'));
         if (isInspectorCombo) {
           event.preventDefault();
