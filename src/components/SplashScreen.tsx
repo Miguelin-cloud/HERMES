@@ -470,7 +470,7 @@ export function SplashScreen({
       ref={containerRef}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      className={`fixed inset-0 z-[100] bg-[#0b101b] text-slate-100 flex flex-col justify-between items-center px-6 py-10 overflow-hidden font-sans select-none transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[100] bg-[#0b101b] text-slate-100 flex flex-col justify-between items-center px-6 py-6 sm:py-9 overflow-hidden font-sans select-none transition-opacity duration-200 ${
         isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
@@ -497,19 +497,19 @@ export function SplashScreen({
       </div>
 
       {/* Center Minimalist Brand + Quote + Enter Button */}
-      <div className="relative z-10 w-full max-w-xl flex flex-col items-center text-center my-auto py-8">
+      <div className="relative z-10 w-full max-w-xl flex flex-col items-center text-center my-auto py-4 sm:py-7">
         <h1 className="text-5xl sm:text-7xl md:text-8xl font-black tracking-[0.26em] text-slate-50 pl-[0.26em] leading-none">
           HERMES
         </h1>
 
-        <div className="w-16 h-px bg-slate-700/80 my-5" />
+        <div className="w-16 h-px bg-slate-700/80 my-4 sm:my-5" />
 
         <p className="text-[11px] sm:text-xs font-mono tracking-[0.22em] uppercase text-slate-400">
           High Efficiency Rocket Motor Emulation System
         </p>
 
         {/* Classic Quote with dynamic left/right cycling */}
-        <div className="mt-10 mb-9 w-full max-w-xl flex items-center justify-between gap-3 sm:gap-5 px-1">
+        <div className="mt-7 sm:mt-10 mb-7 sm:mb-9 w-full max-w-xl flex items-center justify-between gap-3 sm:gap-5 px-1">
           <button
             type="button"
             data-quote-nav="true"

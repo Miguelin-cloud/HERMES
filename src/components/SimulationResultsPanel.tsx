@@ -12,8 +12,10 @@ import { Button } from '@/components/ui/button';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Label as ChartLabel, ReferenceLine } from 'recharts';
 import { ShieldAlert, ShieldCheck, Download } from 'lucide-react';
 import { SimulationResults } from '../lib/types';
+import { Language } from '../lib/i18n';
 import { MotorStructureResult } from '../lib/motorStructure';
 import { ThemeColors } from '../lib/theme';
+import { ScientificTimeSeriesChart, ScientificSeriesDef } from './ScientificTimeSeriesChart';
 
 interface SimulationResultsPanelProps {
   results: SimulationResults;
@@ -21,6 +23,7 @@ interface SimulationResultsPanelProps {
   isOverpressure: boolean;
   theme: 'dark' | 'light';
   themeColors?: ThemeColors;
+  lang?: Language;
   t: any;
   onExport: (res: SimulationResults) => void;
 }
@@ -31,6 +34,7 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
   isOverpressure,
   theme,
   themeColors,
+  lang = 'en',
   t,
   onExport,
 }) => {
@@ -79,6 +83,84 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
   const thrustColor = themeColors?.chartThrust || (theme === 'dark' ? '#38bdf8' : '#2563eb');
   const ttiColor = themeColors?.secondary || (theme === 'dark' ? '#06b6d4' : '#0284c7');
   const tempColor = theme === 'dark' ? '#fb923c' : '#ea580c';
+
+  const axisLatex = useMemo(() => {
+    const timeLabel =
+      lang === 'es'
+        ? 'Tiempo'
+        : lang === 'fr'
+          ? 'Temps'
+          : lang === 'it'
+            ? 'Tempo'
+            : 'Time';
+    const pressureLabel =
+      lang === 'es'
+        ? 'Presión'
+        : lang === 'fr'
+          ? 'Pression'
+          : lang === 'it'
+            ? 'Pressione'
+            : 'Pressure';
+    const thrustLabel =
+      lang === 'es'
+        ? 'Empuje'
+        : lang === 'fr'
+          ? 'Poussée'
+          : lang === 'it'
+            ? 'Spinta'
+            : 'Thrust';
+    return {
+      time: `\\text{${timeLabel}, } t\\;\\left[\\mathrm{s}\\right]`,
+      pressure: `\\text{${pressureLabel}, } P_0(t)\\;\\left[\\mathrm{MPa}\\right]`,
+      thrust: `\\text{${thrustLabel}, } F(t)\\;\\left[\\mathrm{N}\\right]`,
+    };
+  }, [lang]);
+
+  const pressureSeries = useMemo<ScientificSeriesDef[]>(
+    () => [
+      {
+        id: 'P0_gage',
+        values: results.P0_gage.map((v) => Math.max(0, v || 0)),
+        color: pressureColor,
+        strokeWidth: 2.1,
+        fillArea: true,
+        latexSymbol: lang === 'es' ? 'P_{0,\\mathrm{man}}(t)' : 'P_{0,\\mathrm{g}}(t)',
+        plainLabel: t.axis_pressure || 'Chamber Gauge Pressure (MPa)',
+        unit: 'MPa',
+        valueDecimals: 3,
+      },
+    ],
+    [results.P0_gage, pressureColor, lang, t.axis_pressure],
+  );
+
+  const thrustSeries = useMemo<ScientificSeriesDef[]>(
+    () => [
+      {
+        id: 'F_N',
+        values: results.F_N.map((v) => Math.max(0, v || 0)),
+        color: thrustColor,
+        strokeWidth: 2.1,
+        fillArea: true,
+        latexSymbol: 'F_{\\mathrm{Nakka}}(t)',
+        plainLabel: t.r_nakka || 'Nakka Thrust (N)',
+        unit: 'N',
+        valueDecimals: 1,
+      },
+      {
+        id: 'E_N',
+        values: results.E_N.map((v) => Math.max(0, v || 0)),
+        color: ttiColor,
+        strokeWidth: 1.75,
+        dashArray: '5 3',
+        fillArea: false,
+        latexSymbol: 'F_{\\mathrm{TTI}}(t)',
+        plainLabel: t.ideal_tti || 'Ideal TTI Thrust (N)',
+        unit: 'N',
+        valueDecimals: 1,
+      },
+    ],
+    [results.F_N, results.E_N, thrustColor, ttiColor, t.r_nakka, t.ideal_tti],
+  );
 
   const hasT0Data = Boolean(results.T0_K && results.T0_K.length > 0);
   const isVariableTemp = results.effectiveTemperatureMode === 'variable';
@@ -130,7 +212,7 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
           : t.padm_limit_cylinder;
 
   return (
-    <div className="flex flex-col gap-4 pb-20">
+    <div className="flex flex-col gap-3.5 pb-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {isOverpressure ? (
@@ -358,59 +440,18 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
               <span>{t.pressure_vs_time}</span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-0 pt-4 h-[400px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 20, right: 40, left: 70, bottom: 80 }}>
-                <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="var(--border)" />
-                <XAxis
-                  dataKey="time"
-                  type="number"
-                  domain={[0, 'dataMax']}
-                  tickCount={10}
-                  tickFormatter={(value) => value.toFixed(2)}
-                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)', fontFamily: 'monospace' }}
-                  height={60}
-                  axisLine={{ stroke: 'var(--border)' }}
-                  tickLine={{ stroke: 'var(--border)' }}
-                >
-                  <ChartLabel
-                    value={t.axis_time}
-                    position="bottom"
-                    offset={0}
-                    fill="var(--muted-foreground)"
-                    style={{ fontSize: '11px', fontFamily: 'monospace', letterSpacing: '1.5px', fontWeight: 600, textAnchor: 'middle' }}
-                  />
-                </XAxis>
-                <YAxis
-                  domain={[0, (dataMax: number) => dataMax * 1.1]}
-                  tickFormatter={(value) => value.toFixed(1)}
-                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)', fontFamily: 'monospace' }}
-                  width={70}
-                  axisLine={{ stroke: 'var(--border)' }}
-                  tickLine={{ stroke: 'var(--border)' }}
-                >
-                  <ChartLabel
-                    value={t.axis_pressure}
-                    angle={-90}
-                    position="left"
-                    offset={0}
-                    fill="var(--muted-foreground)"
-                    style={{ fontSize: '11px', fontFamily: 'monospace', letterSpacing: '1.5px', fontWeight: 600, textAnchor: 'middle' }}
-                  />
-                </YAxis>
-                <Tooltip formatter={(value: number) => value.toFixed(2) + ' MPa'} labelFormatter={(lbl) => 'T+ ' + Number(lbl).toFixed(3) + 's'} contentStyle={tooltipStyle} />
-                <Legend verticalAlign="top" align="right" wrapperStyle={legendStyle} />
-                <Line
-                  type="monotone"
-                  dataKey="P0_gage"
-                  stroke={pressureColor}
-                  dot={false}
-                  strokeWidth={2.2}
-                  isAnimationActive={false}
-                  name={t.axis_pressure || 'Chamber Gauge Pressure (MPa)'}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+          <CardContent className="p-0 pt-2 h-[375px] xl:h-[395px]">
+            <ScientificTimeSeriesChart
+              times={results.t}
+              series={pressureSeries}
+              xAxisLatex={axisLatex.time}
+              yAxisLatex={axisLatex.pressure}
+              theme={theme}
+              burnoutTime={results.summary.t_quemado}
+              burnoutLatex="t_b"
+              peakLatexSymbol="P_{\max}"
+              minYMax={0.5}
+            />
           </CardContent>
         </Card>
 
@@ -421,69 +462,18 @@ export const SimulationResultsPanel: React.FC<SimulationResultsPanelProps> = ({
               <span>{t.thrust_vs_time}</span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-0 pt-4 h-[400px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 20, right: 40, left: 70, bottom: 80 }}>
-                <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="var(--border)" />
-                <XAxis
-                  dataKey="time"
-                  type="number"
-                  domain={[0, 'dataMax']}
-                  tickCount={10}
-                  tickFormatter={(value) => value.toFixed(2)}
-                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)', fontFamily: 'monospace' }}
-                  height={60}
-                  axisLine={{ stroke: 'var(--border)' }}
-                  tickLine={{ stroke: 'var(--border)' }}
-                >
-                  <ChartLabel
-                    value={t.axis_time}
-                    position="bottom"
-                    offset={0}
-                    fill="var(--muted-foreground)"
-                    style={{ fontSize: '11px', fontFamily: 'monospace', letterSpacing: '1.5px', fontWeight: 600, textAnchor: 'middle' }}
-                  />
-                </XAxis>
-                <YAxis
-                  domain={[0, (dataMax: number) => dataMax * 1.1]}
-                  tickFormatter={(value) => value.toFixed(0)}
-                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)', fontFamily: 'monospace' }}
-                  width={70}
-                  axisLine={{ stroke: 'var(--border)' }}
-                  tickLine={{ stroke: 'var(--border)' }}
-                >
-                  <ChartLabel
-                    value={t.axis_thrust}
-                    angle={-90}
-                    position="left"
-                    offset={0}
-                    fill="var(--muted-foreground)"
-                    style={{ fontSize: '11px', fontFamily: 'monospace', letterSpacing: '1.5px', fontWeight: 600, textAnchor: 'middle' }}
-                  />
-                </YAxis>
-                <Tooltip formatter={(value: number) => value.toFixed(1) + ' N'} labelFormatter={(lbl) => 'T+ ' + Number(lbl).toFixed(3) + 's'} contentStyle={tooltipStyle} />
-                <Legend verticalAlign="top" align="right" layout="vertical" wrapperStyle={legendStyle} />
-                <Line
-                  type="monotone"
-                  dataKey="F_N"
-                  stroke={thrustColor}
-                  dot={false}
-                  strokeWidth={2.2}
-                  isAnimationActive={false}
-                  name={t.r_nakka + ' (N)'}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="E_N"
-                  stroke={ttiColor}
-                  dot={false}
-                  strokeWidth={1.8}
-                  strokeDasharray="5 3"
-                  isAnimationActive={false}
-                  name={t.ideal_tti + ' (N)'}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+          <CardContent className="p-0 pt-2 h-[375px] xl:h-[395px]">
+            <ScientificTimeSeriesChart
+              times={results.t}
+              series={thrustSeries}
+              xAxisLatex={axisLatex.time}
+              yAxisLatex={axisLatex.thrust}
+              theme={theme}
+              burnoutTime={results.summary.t_quemado}
+              burnoutLatex="t_b"
+              peakLatexSymbol="F_{\max}"
+              minYMax={50}
+            />
           </CardContent>
         </Card>
       </div>

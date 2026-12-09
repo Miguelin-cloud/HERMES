@@ -86,6 +86,7 @@ import { loadActiveStudyState, saveActiveStudyState } from './lib/studyStorage';
 
 import { StudyPanel } from './components/StudyPanel';
 import { PropellantCharacterizationPanel } from './components/RoadmapPreviewTabs';
+import { MonteCarloWorkspace } from './components/MonteCarloWorkspace';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   loader: () => Promise<{ default: T }>,
@@ -821,7 +822,7 @@ export default function App() {
   };
 
   return (
-    <div className={`min-h-screen bg-background text-foreground flex flex-col font-sans overflow-x-hidden ${cursorClass}`}>
+    <div className={`h-screen overflow-hidden bg-background text-foreground flex flex-col font-sans ${cursorClass}`}>
       {showSplash && (
         <SplashScreen
           lang={lang}
@@ -897,7 +898,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 p-2 md:p-4 max-w-[1600px] mx-auto w-full flex flex-col relative z-0">
+      <main className="flex-1 min-h-0 overflow-hidden p-2 md:p-4 max-w-[1600px] mx-auto w-full flex flex-col relative z-0">
         {simulationError && (
           <div className="mb-2 flex items-center justify-between gap-3 px-4 py-2 rounded-lg border border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 text-xs font-medium">
             <div className="flex items-center gap-2">
@@ -981,6 +982,13 @@ export default function App() {
                       className="font-semibold text-xs px-3 rounded-md whitespace-nowrap shrink-0 text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-xs"
                     >
                       {t.mission_control || 'Mission Control'}
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="monte_carlo"
+                      data-tour="tab-trigger-monte-carlo"
+                      className="font-semibold text-xs px-3 rounded-md whitespace-nowrap shrink-0 text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-xs"
+                    >
+                      {t.tab_monte_carlo || 'Monte Carlo'}
                     </TabsTrigger>
                     <TabsTrigger
                       value="smart_search"
@@ -1084,7 +1092,7 @@ export default function App() {
             />
           </TabsContent>
 
-          <TabsContent value="results" className="flex-1 overflow-y-auto w-full p-2">
+          <TabsContent value="results" className="flex-1 min-h-0 overflow-y-auto w-full p-2">
             {results && (
               <SimulationResultsPanel
                 results={results}
@@ -1092,13 +1100,14 @@ export default function App() {
                 isOverpressure={isOverpressure}
                 theme={theme}
                 themeColors={themeConfig.colors}
+                lang={lang}
                 t={t}
                 onExport={prepareExport}
               />
             )}
           </TabsContent>
 
-          <TabsContent value="analysis" data-tour="analysis-panel" className="flex-1 overflow-y-auto w-full no-scrollbar p-1">
+          <TabsContent value="analysis" data-tour="analysis-panel" className="flex-1 min-h-0 overflow-y-auto w-full no-scrollbar p-1">
             {results && (
               <DetailedAnalysisView
                 results={results}
@@ -1171,6 +1180,34 @@ export default function App() {
               propellantMassKg={totalPropellantMassKg}
               themeColors={themeConfig.colors}
             />
+          </TabsContent>
+
+          <TabsContent value="monte_carlo" data-tour="monte-carlo-panel" className="flex-1 flex flex-col min-h-0 gap-2 px-1 overflow-y-auto pt-2">
+            <ErrorBoundary fallbackTitle="Error in Monte Carlo Workspace">
+              <MonteCarloWorkspace
+                motor={motor}
+                nozzle={nozzle}
+                grains={grains}
+                customPropellants={customPropellants}
+                customGrainShapes={customGrainShapes}
+                motorStruct={motorStruct}
+                results={results}
+                temperatureMode={temperatureMode}
+                coupledPadPatmMPa={simulationMode === 'coupled' ? coupledPadPatmMPa : undefined}
+                hasBlockingError={motorValidation.hasBlockingError}
+                mcSyncVersion={mcSyncVersion}
+                onNavigateToMissionControl={() => setActiveTab('mission_control')}
+                primaryColor={themeConfig.colors.primary || '#2563eb'}
+                secondaryColor={
+                  themeConfig.colors.secondary &&
+                  themeConfig.colors.secondary.toLowerCase() !== (themeConfig.colors.primary || '').toLowerCase()
+                    ? themeConfig.colors.secondary
+                    : '#f97316'
+                }
+                lang={lang}
+                t={t}
+              />
+            </ErrorBoundary>
           </TabsContent>
 
           <TabsContent value="smart_search" className="flex-1 flex flex-col min-h-0 gap-4 p-2 md:p-4 overflow-y-auto">

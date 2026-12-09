@@ -148,10 +148,21 @@ export interface MonteCarloGroundDispersion {
   nominalYM: number;
   railAzimuth: RailAzimuth;
   angleRad: number;
+  sigmaMajorM: number;
+  sigmaMinorM: number;
+  varMajorM2: number;
+  varMinorM2: number;
+  totalStdDevM: number;
+  totalVarM2: number;
+  rx1Sigma: number;
+  ry1Sigma: number;
+  rx2Sigma: number;
+  ry2Sigma: number;
   rx50: number;
   ry50: number;
   rx90: number;
   ry90: number;
+  isNearCircular: boolean;
   maxAbsCoordM: number;
 }
 
@@ -349,12 +360,35 @@ function buildHistogram(values: number[], targetBins = 12): MonteCarloHistogramB
   });
 }
 
+function sampleSegmentIndices(startIdx: number, endIdx: number, count: number): number[] {
+  if (endIdx < startIdx || count <= 0) return [];
+  const total = endIdx - startIdx + 1;
+  if (total <= count) {
+    const all: number[] = [];
+    for (let i = startIdx; i <= endIdx; i++) all.push(i);
+    return all;
+  }
+  if (count === 1) return [startIdx];
+  const out: number[] = [];
+  const step = (total - 1) / (count - 1);
+  let prev = -1;
+  for (let k = 0; k < count; k++) {
+    const idx = k === count - 1 ? endIdx : startIdx + Math.round(k * step);
+    if (idx !== prev) {
+      out.push(idx);
+      prev = idx;
+    }
+  }
+  return out;
+}
+
 function downsampleTrace(
   trace: TrajectoryPoint2D[] | undefined,
-  maxPoints = 105
+  maxAscentPoints = 115,
+  maxDescentPoints = 85
 ): TrajectoryPoint2D[] {
   if (!trace || trace.length === 0) return [];
-  if (trace.length <= maxPoints) return trace;
+  if (trace.length <= maxAscentPoints + maxDescentPoints) return trace;
 
   let peakIdx = 0;
   let peakH = -Infinity;
@@ -365,18 +399,13 @@ function downsampleTrace(
     }
   }
 
-  const out: TrajectoryPoint2D[] = [];
-  const step = (trace.length - 1) / (maxPoints - 1);
-  let addedPeak = false;
-  for (let k = 0; k < maxPoints; k++) {
-    const idx = k === maxPoints - 1 ? trace.length - 1 : Math.round(k * step);
-    if (!addedPeak && idx >= peakIdx) {
-      if (idx > peakIdx) out.push(trace[peakIdx]);
-      addedPeak = true;
-    }
-    out.push(trace[idx]);
-  }
-  return out;
+  const ascentIdxs = sampleSegmentIndices(0, peakIdx, maxAscentPoints);
+  const hasDescent = peakIdx < trace.length - 1;
+  const descentIdxs = hasDescent
+    ? sampleSegmentIndices(peakIdx + 1, trace.length - 1, maxDescentPoints)
+    : [];
+
+  return [...ascentIdxs, ...descentIdxs].map((idx) => trace[idx]);
 }
 
 function azimuthToMathAngleRad(azimuthDeg: RailAzimuth): number {
@@ -412,15 +441,19 @@ function interpTraceHeight(
 function buildTrajectoryEnvelope(
   runs: MonteCarloRunSample[],
   nominalTrace: TrajectoryPoint2D[],
+  nominalApogeeTimeS: number,
   recoveryMode: RecoveryMode,
-  slices = 90
+  ascentSlices = 96,
+  descentSlices = 78
 ): MonteCarloTrajectoryEnvelopePoint[] {
   if (runs.length === 0) return [];
   const isRecovery = recoveryMode !== 'none';
 
   let maxEnvT = nominalTrace.length > 0 ? nominalTrace[nominalTrace.length - 1].t : 1;
   let minAscentEndT = Infinity;
+  let maxApogeeT = Math.max(0.5, nominalApogeeTimeS);
   for (const r of runs) {
+    if (r.apogeeTimeS > maxApogeeT) maxApogeeT = r.apogeeTimeS;
     if (r.trajectory.length > 0) {
       const lastT = r.trajectory[r.trajectory.length - 1].t;
       if (isRecovery) {
@@ -436,9 +469,21 @@ function buildTrajectoryEnvelope(
     ? Math.max(0.5, maxEnvT)
     : Math.max(0.5, Number.isFinite(minAscentEndT) ? minAscentEndT : maxEnvT);
 
+  // Non-uniform phase-aware time grid: keep high temporal resolution during ascent (~0.15-0.3s)
+  // even when parachute recovery extends total flight duration to several hundred seconds.
+  const ascentCutoffT = isRecovery ? Math.min(endT, Math.max(1.0, maxApogeeT * 1.15)) : endT;
+  const sampleTimes: number[] = [];
+  for (let k = 0; k < ascentSlices; k++) {
+    sampleTimes.push((k / Math.max(1, ascentSlices - 1)) * ascentCutoffT);
+  }
+  if (isRecovery && endT > ascentCutoffT + 0.25) {
+    for (let k = 1; k <= descentSlices; k++) {
+      sampleTimes.push(ascentCutoffT + (k / descentSlices) * (endT - ascentCutoffT));
+    }
+  }
+
   const envelope: MonteCarloTrajectoryEnvelopePoint[] = [];
-  for (let k = 0; k < slices; k++) {
-    const t = (k / (slices - 1)) * endT;
+  for (const t of sampleTimes) {
     const activeVals: number[] = [];
     for (let i = 0; i < runs.length; i++) {
       const hVal = interpTraceHeight(runs[i].trajectory, t, isRecovery);
@@ -481,10 +526,21 @@ function computeGroundDispersion(
       nominalYM,
       railAzimuth,
       angleRad: 0,
+      sigmaMajorM: 0,
+      sigmaMinorM: 0,
+      varMajorM2: 0,
+      varMinorM2: 0,
+      totalStdDevM: 0,
+      totalVarM2: 0,
+      rx1Sigma: 0,
+      ry1Sigma: 0,
+      rx2Sigma: 0,
+      ry2Sigma: 0,
       rx50: 0,
       ry50: 0,
       rx90: 0,
       ry90: 0,
+      isNearCircular: true,
       maxAbsCoordM: Math.max(50, Math.hypot(nominalXM, nominalYM)),
     };
   }
@@ -512,9 +568,10 @@ function computeGroundDispersion(
     cyy += dy * dy;
     cxy += dx * dy;
   }
-  cxx /= runs.length;
-  cyy /= runs.length;
-  cxy /= runs.length;
+  const denom = Math.max(1, runs.length - 1);
+  cxx /= denom;
+  cyy /= denom;
+  cxy /= denom;
 
   const trace = cxx + cyy;
   const diff = Math.hypot(cxx - cyy, 2 * cxy);
@@ -522,13 +579,16 @@ function computeGroundDispersion(
   const lambda2 = Math.max(0, 0.5 * (trace - diff));
   const angleRad = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
 
+  const sigmaMajorM = Math.sqrt(lambda1);
+  const sigmaMinorM = Math.sqrt(lambda2);
+
   // 2D Chi-squared scaling factors for 50% (most probable core) and 90% impact zones
   const s50 = Math.sqrt(1.38629436);
   const s90 = Math.sqrt(4.60517019);
-  const rx50 = s50 * Math.sqrt(lambda1);
-  const ry50 = s50 * Math.sqrt(lambda2);
-  const rx90 = s90 * Math.sqrt(lambda1);
-  const ry90 = s90 * Math.sqrt(lambda2);
+  const rx50 = s50 * sigmaMajorM;
+  const ry50 = s50 * sigmaMinorM;
+  const rx90 = s90 * sigmaMajorM;
+  const ry90 = s90 * sigmaMinorM;
 
   return {
     meanXM,
@@ -538,10 +598,21 @@ function computeGroundDispersion(
     nominalYM,
     railAzimuth,
     angleRad,
+    sigmaMajorM,
+    sigmaMinorM,
+    varMajorM2: lambda1,
+    varMinorM2: lambda2,
+    totalStdDevM: Math.sqrt(trace),
+    totalVarM2: trace,
+    rx1Sigma: sigmaMajorM,
+    ry1Sigma: sigmaMinorM,
+    rx2Sigma: 2 * sigmaMajorM,
+    ry2Sigma: 2 * sigmaMinorM,
     rx50,
     ry50,
     rx90,
     ry90,
+    isNearCircular: sigmaMajorM > 1e-6 ? sigmaMinorM / sigmaMajorM >= 0.85 : true,
     maxAbsCoordM: Math.max(25, maxAbs, Math.hypot(meanXM, meanYM) + rx90 * 1.1),
   };
 }
@@ -650,10 +721,10 @@ export function runMonteCarloSimulation(params: MonteCarloInputParams): MonteCar
       mainDeployAltM: params.mainDeployAltM,
       launchPressurePa: params.launchPressurePa,
       summaryOnly: true,
-      traceDtS: 0.25,
+      traceDtS: 0.12,
     }
   );
-  const nominalTrace = downsampleTrace(nominalRes.trace, 105);
+  const nominalTrace = downsampleTrace(nominalRes.trace, 115, 85);
   const nominalSignedRange = nominalRes.landingRange ?? nominalRes.maxRange;
   const railAzimuth: RailAzimuth = typeof params.railAzimuth === 'number' && Number.isFinite(params.railAzimuth)
     ? ((params.railAzimuth % 360) + 360) % 360
@@ -747,7 +818,7 @@ export function runMonteCarloSimulation(params: MonteCarloInputParams): MonteCar
         mainDeployAltM: mainAltRun,
         launchPressurePa: launchPressPaRun,
         summaryOnly: true,
-        traceDtS: 0.25,
+        traceDtS: 0.12,
       }
     );
 
@@ -763,15 +834,25 @@ export function runMonteCarloSimulation(params: MonteCarloInputParams): MonteCar
     let landingXM = 0;
     let landingYM = 0;
     const absNomWind = Math.abs(params.windSpeedMs);
-    if (absNomWind < 0.8) {
-      // Negligible prevailing wind: rail tilt strictly steers nominal range along railAzimuth,
-      // while zero-mean wind gusts scatter isotropically in 2D around that nominal landing point.
+    const isNearVerticalRail = 90 - params.flightPathAngleDeg < 0.5;
+    if (absNomWind < 0.8 && isNearVerticalRail) {
+      // Pure vertical launch with negligible prevailing wind: isotropic 2D wind gusts -> realistic circle
       const railJitterRad = cfg.launchAngle.enabled ? randn() * ((3 * Math.PI) / 180) : 0;
       const railHeading = baseTheta + railJitterRad;
       const gustMag = Math.abs(signedRange - nominalSignedRange);
       const gustAngle = rand() * 2 * Math.PI;
       landingXM = nominalSignedRange * Math.cos(railHeading) + gustMag * Math.cos(gustAngle);
       landingYM = nominalSignedRange * Math.sin(railHeading) + gustMag * Math.sin(gustAngle);
+    } else if (absNomWind < 0.8) {
+      // Tilted rail with negligible prevailing wind: longitudinal dispersion along rail heading + perpendicular crosswind gusts
+      const azimuthJitterRad = cfg.launchAngle.enabled ? randn() * ((3 * Math.PI) / 180) : 0;
+      const heading = baseTheta + azimuthJitterRad;
+      const crossSigned =
+        cfg.windSpeed.enabled && cfg.windSpeed.sigmaMs > 0
+          ? randn() * Math.max(0.5, Math.abs(signedRange - nominalSignedRange) * 0.75)
+          : 0;
+      landingXM = signedRange * Math.cos(heading) - crossSigned * Math.sin(heading);
+      landingYM = signedRange * Math.sin(heading) + crossSigned * Math.cos(heading);
     } else {
       // Prevailing wind present: align trajectory along rail/wind heading with ±14° wind meander
       const meanderDeg = cfg.windSpeed.enabled ? 14 : cfg.launchAngle.enabled ? 5 : 0;
@@ -805,7 +886,7 @@ export function runMonteCarloSimulation(params: MonteCarloInputParams): MonteCar
       landingYM,
       descentRateMs: descent,
       flightTimeS: flightTime,
-      trajectory: downsampleTrace(sim.trace, 105),
+      trajectory: downsampleTrace(sim.trace, 115, 85),
       windMs: windRun,
       launchAngleDeg: angleRun,
       cdScale,
@@ -822,8 +903,10 @@ export function runMonteCarloSimulation(params: MonteCarloInputParams): MonteCar
   const trajectoryEnvelope = buildTrajectoryEnvelope(
     runs,
     nominalTrace,
+    nominalRes.apogeeTime,
     params.recoveryMode,
-    90
+    96,
+    78
   );
   const groundDispersion = computeGroundDispersion(
     runs,

@@ -44,7 +44,6 @@ import { ThemeColors } from "../lib/theme";
 import { Download, FileSpreadsheet, Sparkles, CheckCircle2, Layers, UploadCloud, HelpCircle, X, Compass, ExternalLink, Lock, Wind, Umbrella, Ruler, AlertTriangle } from "lucide-react";
 import * as XLSX from "xlsx";
 import { recordFlightTelemetry } from "../lib/telemetry";
-import { MonteCarloPanel } from "./MonteCarloPanel";
 
 import {
   ExpDataType,
@@ -3385,44 +3384,6 @@ export function MissionControl({
         ),
         [chartData, isUpdating, expApogee, simApogee, t, activeDynChart, activeMainChart, chartScope, calcParams.recoveryMode, simPrimaryColor, expSecondaryColor, simThrustColor, simAccelColor],
       )}
-
-      {/* Monte Carlo Dispersion Analysis (Step B2) */}
-      <MonteCarloPanel
-        results={results}
-        totalDryMassKg={emptyRocketMass + motorMassKg}
-        rocketDiameterMm={rocketDiameter}
-        launchAltitudeM={launchAltitude}
-        launchTempC={launchTemp}
-        launchPressurePa={getEffectiveLaunchPressurePa({
-          useCustomLaunchPressure,
-          launchPressureHpa: Math.max(
-            250,
-            Math.min(
-              1150,
-              isNaN(launchPressureHpa)
-                ? getAtmosphericPressurePa(launchAltitude) / 100
-                : launchPressureHpa
-            )
-          ),
-        })}
-        machRef={useAeroData && aeroParsed ? aeroParsed.mach : undefined}
-        cdRef={useAeroData && aeroParsed ? aeroParsed.cd : undefined}
-        flightPathAngleDeg={Math.max(0, Math.min(90, isNaN(flightPathAngle) ? 90 : flightPathAngle))}
-        railAzimuth={parseRailAzimuth(railAzimuth)}
-        railLengthM={Math.max(0.2, isNaN(railLengthM) ? 2.0 : railLengthM)}
-        windSpeedMs={isNaN(windSpeedMs) ? 0 : windSpeedMs}
-        recoveryMode={recoveryMode}
-        chuteDiameterM={Math.max(0.1, isNaN(chuteDiameterM) ? 1.5 : chuteDiameterM)}
-        chuteCd={Math.max(0.1, isNaN(chuteCd) ? 1.5 : chuteCd)}
-        drogueDiameterM={Math.max(0.1, isNaN(drogueDiameterM) ? 0.45 : drogueDiameterM)}
-        drogueCd={Math.max(0.1, isNaN(drogueCd) ? 1.5 : drogueCd)}
-        mainDeployAltM={Math.max(10, isNaN(mainDeployAltM) ? 300 : mainDeployAltM)}
-        mcHasPendingChanges={hasChanges}
-        onApplyMcChanges={handleUpdate}
-        primaryColor={simPrimaryColor}
-        secondaryColor={expSecondaryColor}
-        t={t}
-      />
     </div>
   );
 }

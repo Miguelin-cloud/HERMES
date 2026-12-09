@@ -30,10 +30,15 @@ import {
   CloudSun,
   AlertCircle,
   Database,
+  FileText,
+  ExternalLink,
 } from 'lucide-react';
 import { SimulationResults } from '../lib/types';
 import { RecoveryMode } from '../lib/apogee';
 import { RailAzimuth, azimuthDegToCardinal } from '../lib/missionControlStorage';
+import { Language } from '../lib/i18n';
+import { exportFlightMonteCarloPdf } from '../lib/monteCarloPdfReport';
+import { MonteCarloGaussianTable } from './MonteCarloGaussianTable';
 import {
   DEFAULT_MONTE_CARLO_CONFIG,
   MonteCarloConfig,
@@ -66,8 +71,10 @@ interface MonteCarloPanelProps {
   mainDeployAltM: number;
   mcHasPendingChanges?: boolean;
   onApplyMcChanges?: () => void;
+  onNavigateToMissionControl?: () => void;
   primaryColor: string;
   secondaryColor: string;
+  lang?: Language;
   t: any;
 }
 
@@ -597,7 +604,7 @@ const MonteCarloTrajectoryCanvas: React.FC<{
         </div>
       </div>
 
-      <div ref={containerRef} className="relative h-[265px] w-full select-none">
+      <div ref={containerRef} className="relative h-[295px] w-full select-none">
         <canvas
           ref={canvasRef}
           onPointerMove={handlePointerMove}
@@ -735,28 +742,30 @@ const MonteCarloGroundXYCanvas: React.FC<{
   const plotW = Math.max(40, size.width - pad.left - pad.right);
   const plotH = Math.max(40, size.height - pad.top - pad.bottom);
 
-  // Equal 1:1 world viewport including Launchpad (0,0), all points, and 90% ellipse
+  // Equal 1:1 world viewport including Launchpad (0,0), Nominal, Mean, all points, and rotated 90% ellipse
   const viewport = useMemo(() => {
     const gd = summary.groundDispersion;
-    let minX = 0;
-    let maxX = 0;
-    let minY = 0;
-    let maxY = 0;
+    let minX = Math.min(0, gd.nominalXM, gd.meanXM);
+    let maxX = Math.max(0, gd.nominalXM, gd.meanXM);
+    let minY = Math.min(0, gd.nominalYM, gd.meanYM);
+    let maxY = Math.max(0, gd.nominalYM, gd.meanYM);
     for (const r of summary.runs) {
       if (r.landingXM < minX) minX = r.landingXM;
       if (r.landingXM > maxX) maxX = r.landingXM;
       if (r.landingYM < minY) minY = r.landingYM;
       if (r.landingYM > maxY) maxY = r.landingYM;
     }
-    const ellipExtent = Math.max(gd.rx90, gd.ry90);
-    const dr = gd.meanDownrangeM;
-    minX = Math.min(minX, gd.meanXM - ellipExtent, -dr * 0.35, -20);
-    maxX = Math.max(maxX, gd.meanXM + ellipExtent, dr * 0.35, 20);
-    minY = Math.min(minY, gd.meanYM - ellipExtent, -dr * 0.35, -20);
-    maxY = Math.max(maxY, gd.meanYM + ellipExtent, dr * 0.35, 20);
+    const cosA = Math.cos(gd.angleRad);
+    const sinA = Math.sin(gd.angleRad);
+    const ellipExtentX = Math.hypot(gd.rx90 * cosA, gd.ry90 * sinA);
+    const ellipExtentY = Math.hypot(gd.rx90 * sinA, gd.ry90 * cosA);
+    minX = Math.min(minX, gd.meanXM - ellipExtentX, -20);
+    maxX = Math.max(maxX, gd.meanXM + ellipExtentX, 20);
+    minY = Math.min(minY, gd.meanYM - ellipExtentY, -20);
+    maxY = Math.max(maxY, gd.meanYM + ellipExtentY, 20);
 
-    const spanX = Math.max(30, (maxX - minX) * 1.2);
-    const spanY = Math.max(30, (maxY - minY) * 1.2);
+    const spanX = Math.max(30, (maxX - minX) * 1.18);
+    const spanY = Math.max(30, (maxY - minY) * 1.18);
     const cx = 0.5 * (minX + maxX);
     const cy = 0.5 * (minY + maxY);
 
@@ -861,11 +870,11 @@ const MonteCarloGroundXYCanvas: React.FC<{
     const padPxX = toPxX(0);
     const padPxY = toPxY(0);
 
-    // 1. Mean Downrange radius circle around Launchpad (0,0)
+    // 1. Subtle Mean Downrange radius circle around Launchpad (0,0)
     if (gd.meanDownrangeM > 1) {
       const rPx = gd.meanDownrangeM * pxPerM;
-      ctx.strokeStyle = resolveColorWithAlpha(secondaryColor, 0.72, ctx);
-      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = resolveColorWithAlpha(secondaryColor, 0.42, ctx);
+      ctx.lineWidth = 1.1;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.arc(padPxX, padPxY, rPx, 0, Math.PI * 2);
@@ -873,39 +882,74 @@ const MonteCarloGroundXYCanvas: React.FC<{
       ctx.setLineDash([]);
     }
 
-    // 2. 90% & 50% Probability Ellipses centered at Mean Impact
+    // 2. 90%, 50% CEP & 1σ Covariance Ellipses / Circle + Principal Variance Axes centered at Mean (μ)
     const meanPxX = toPxX(gd.meanXM);
     const meanPxY = toPxY(gd.meanYM);
+    const nomPxX = toPxX(gd.nominalXM);
+    const nomPxY = toPxY(gd.nominalYM);
 
     if (gd.rx90 > 0.5 || gd.ry90 > 0.5) {
       ctx.save();
       ctx.translate(meanPxX, meanPxY);
       ctx.rotate(-gd.angleRad);
-      ctx.fillStyle = resolveColorWithAlpha(primaryColor, 0.08, ctx);
+
+      // Outer 90% dispersion contour
+      ctx.fillStyle = resolveColorWithAlpha(primaryColor, 0.07, ctx);
       ctx.strokeStyle = resolveColorWithAlpha(primaryColor, 0.55, ctx);
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 3]);
       ctx.beginPath();
       ctx.ellipse(0, 0, Math.max(2, gd.rx90 * pxPerM), Math.max(2, gd.ry90 * pxPerM), 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // 50% Most probable landing core zone
-      ctx.fillStyle = resolveColorWithAlpha(primaryColor, 0.2, ctx);
-      ctx.strokeStyle = resolveColorWithAlpha(primaryColor, 0.9, ctx);
-      ctx.lineWidth = 1.5;
+      // 50% Most probable landing core zone (CEP50)
+      ctx.fillStyle = resolveColorWithAlpha(primaryColor, 0.16, ctx);
+      ctx.strokeStyle = resolveColorWithAlpha(primaryColor, 0.85, ctx);
+      ctx.lineWidth = 1.4;
       ctx.setLineDash([]);
       ctx.beginPath();
       ctx.ellipse(0, 0, Math.max(2, gd.rx50 * pxPerM), Math.max(2, gd.ry50 * pxPerM), 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      // Exact 1σ Standard-Deviation Covariance Ellipse + Principal Variance Axes (±1σ₁, ±1σ₂)
+      const r1xPx = Math.max(2, gd.rx1Sigma * pxPerM);
+      const r1yPx = Math.max(2, gd.ry1Sigma * pxPerM);
+      ctx.strokeStyle = resolveColorWithAlpha(secondaryColor, 0.92, ctx);
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r1xPx, r1yPx, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Orthogonal ±1σ principal axes ticks inside the covariance contour
+      ctx.setLineDash([]);
+      ctx.strokeStyle = resolveColorWithAlpha(secondaryColor, 0.88, ctx);
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-r1xPx, 0);
+      ctx.lineTo(r1xPx, 0);
+      ctx.moveTo(0, -r1yPx);
+      ctx.lineTo(0, r1yPx);
+      // End caps
+      ctx.moveTo(-r1xPx, -3.5);
+      ctx.lineTo(-r1xPx, 3.5);
+      ctx.moveTo(r1xPx, -3.5);
+      ctx.lineTo(r1xPx, 3.5);
+      ctx.moveTo(-3.5, -r1yPx);
+      ctx.lineTo(3.5, -r1yPx);
+      ctx.moveTo(-3.5, r1yPx);
+      ctx.lineTo(3.5, r1yPx);
+      ctx.stroke();
+
       ctx.restore();
     }
 
     // 3. Simulated landing points
-    const dotAlpha = Math.max(0.35, Math.min(0.75, 90 / Math.max(1, summary.runs.length)));
+    const dotAlpha = Math.max(0.32, Math.min(0.72, 90 / Math.max(1, summary.runs.length)));
     ctx.fillStyle = resolveColorWithAlpha(primaryColor, dotAlpha, ctx);
-    const dotR = summary.runs.length > 250 ? 2.6 : 3.2;
+    const dotR = summary.runs.length > 250 ? 2.4 : 3.0;
     for (const r of summary.runs) {
       const rx = toPxX(r.landingXM);
       const ry = toPxY(r.landingYM);
@@ -914,15 +958,46 @@ const MonteCarloGroundXYCanvas: React.FC<{
       ctx.fill();
     }
 
-    // 4. Mean Impact Centroid '+'
-    ctx.strokeStyle = secondaryColor;
-    ctx.lineWidth = 2;
+    // 4a. Nominal landing point (hollow target circle)
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(meanPxX - 6, meanPxY);
-    ctx.lineTo(meanPxX + 6, meanPxY);
-    ctx.moveTo(meanPxX, meanPxY - 6);
-    ctx.lineTo(meanPxX, meanPxY + 6);
+    ctx.arc(nomPxX, nomPxY, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = resolveColorWithAlpha(fgColor, 0.95, ctx);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(nomPxX, nomPxY, 3.8, 0, Math.PI * 2);
     ctx.stroke();
+
+    // 4b. Mean Impact Centroid μ = (μX, μY) with high-contrast halo
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.moveTo(meanPxX - 7, meanPxY);
+    ctx.lineTo(meanPxX + 7, meanPxY);
+    ctx.moveTo(meanPxX, meanPxY - 7);
+    ctx.lineTo(meanPxX, meanPxY + 7);
+    ctx.stroke();
+
+    ctx.strokeStyle = secondaryColor;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(meanPxX - 6.5, meanPxY);
+    ctx.lineTo(meanPxX + 6.5, meanPxY);
+    ctx.moveTo(meanPxX, meanPxY - 6.5);
+    ctx.lineTo(meanPxX, meanPxY + 6.5);
+    ctx.stroke();
+
+    ctx.fillStyle = secondaryColor;
+    ctx.beginPath();
+    ctx.arc(meanPxX, meanPxY, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = secondaryColor;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('μ', meanPxX + 7, meanPxY - 4);
 
     // 5. Launch Rail Azimuth Ring, Heading Ray & Vector Arrow from Launchpad (0,0)
     const tiltDeg = Math.max(0, 90 - summary.flightPathAngleDeg);
@@ -1108,13 +1183,15 @@ const MonteCarloGroundXYCanvas: React.FC<{
     }
   };
 
+  const gd = summary.groundDispersion;
+
   return (
     <div className="rounded-md border border-border bg-background/55 p-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
         <span className="font-semibold text-foreground uppercase tracking-wider">
           {t.mc_mc_xy_title}
         </span>
-        <div className="flex items-center gap-2.5 text-[10px] text-muted-foreground">
+        <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
           <span className="px-1.5 py-0.5 rounded bg-red-500/10 border border-red-500/30 text-red-500 font-semibold">
             Az {azimuthLabelLocalized(summary.railAzimuth, t)}
             {summary.flightPathAngleDeg < 89.9
@@ -1124,13 +1201,41 @@ const MonteCarloGroundXYCanvas: React.FC<{
           <span>
             {t.mc_mc_mean_downrange}:{' '}
             <strong style={{ color: secondaryColor }}>
-              {summary.groundDispersion.meanDownrangeM.toFixed(1)} m
+              {gd.meanDownrangeM.toFixed(1)} m
             </strong>
           </span>
         </div>
       </div>
 
-      <div ref={containerRef} className="relative h-[265px] w-full select-none">
+      {/* Explicit Mean & Covariance/Variance Telemetry Strip */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 py-1 rounded border border-border/70 bg-muted/20 text-[10px] font-mono text-muted-foreground">
+        <span>
+          μ (E, N):{' '}
+          <strong style={{ color: secondaryColor }}>
+            ({gd.meanXM.toFixed(1)}, {gd.meanYM.toFixed(1)}) m
+          </strong>
+        </span>
+        <span>
+          1σ (σ₁×σ₂):{' '}
+          <strong className="text-foreground">
+            {gd.sigmaMajorM.toFixed(1)} × {gd.sigmaMinorM.toFixed(1)} m
+          </strong>
+        </span>
+        <span>
+          σ²:{' '}
+          <strong className="text-foreground">
+            {Math.round(gd.totalVarM2)} m²
+          </strong>
+        </span>
+        <span>
+          90% ({gd.isNearCircular ? 'Circle' : 'Ellipse'}):{' '}
+          <strong className="text-foreground">
+            {gd.rx90.toFixed(0)} × {gd.ry90.toFixed(0)} m
+          </strong>
+        </span>
+      </div>
+
+      <div ref={containerRef} className="relative h-[295px] w-full select-none">
         <canvas
           ref={canvasRef}
           onPointerMove={handlePointerMove}
@@ -1167,20 +1272,31 @@ const MonteCarloGroundXYCanvas: React.FC<{
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] font-mono text-muted-foreground pt-0.5">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[10px] font-mono text-muted-foreground pt-0.5">
         <span className="flex items-center gap-1.5">
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-black ring-1 ring-white/80" />
           {t.mc_mc_launchpad}
         </span>
-        <span className="flex items-center gap-1.5 text-red-500">
-          <span className="inline-block w-3.5 h-0.5 bg-red-500" />
-          Rampa → {azimuthLabelLocalized(summary.railAzimuth, t)}
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-2.5 h-2.5 rounded-full border-2 border-foreground bg-background" />
+          {t.mc_mc_nominal_ref}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ backgroundColor: secondaryColor }} />
+          {t.mc_mc_mean_curve || 'Mean (μ)'}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span
+            className="inline-block w-3.5 border-t-2 border-dashed"
+            style={{ borderColor: secondaryColor }}
+          />
+          1σ ({gd.sigmaMajorM.toFixed(0)}×{gd.sigmaMinorM.toFixed(0)} m)
         </span>
         <span className="flex items-center gap-1.5">
           <span
             className="inline-block w-3 h-2.5 rounded-xs border"
             style={{
-              backgroundColor: resolveColorWithAlpha(primaryColor, 0.25),
+              backgroundColor: resolveColorWithAlpha(primaryColor, 0.2),
               borderColor: primaryColor,
             }}
           />
@@ -1193,12 +1309,9 @@ const MonteCarloGroundXYCanvas: React.FC<{
           />
           {t.mc_mc_zone_90}
         </span>
-        <span className="flex items-center gap-1.5">
-          <span
-            className="inline-block w-3.5 border-t border-dashed"
-            style={{ borderColor: secondaryColor }}
-          />
-          {t.mc_mc_mean_downrange} ({summary.groundDispersion.meanDownrangeM.toFixed(0)} m)
+        <span className="flex items-center gap-1.5 text-red-500">
+          <span className="inline-block w-3.5 h-0.5 bg-red-500" />
+          Rampa → {azimuthLabelLocalized(summary.railAzimuth, t)}
         </span>
       </div>
     </div>
@@ -1226,13 +1339,16 @@ export const MonteCarloPanel: React.FC<MonteCarloPanelProps> = ({
   mainDeployAltM,
   mcHasPendingChanges,
   onApplyMcChanges,
+  onNavigateToMissionControl,
   primaryColor,
   secondaryColor,
+  lang = 'es',
   t,
 }) => {
   const [config, setConfig] = useState<MonteCarloConfig>(() => loadMonteCarloConfig());
   const [summary, setSummary] = useState<MonteCarloSummary | null>(null);
   const [isRunning, setIsRunning] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   useEffect(() => {
     saveMonteCarloConfig(config);
@@ -1292,6 +1408,44 @@ export const MonteCarloPanel: React.FC<MonteCarloPanelProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
 
+  const handleExportPdf = async () => {
+    if (!summary || isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      await exportFlightMonteCarloPdf({
+        summary,
+        config,
+        vehicleDesc: `m_dry ${totalDryMassKg.toFixed(2)} kg · Ø ${rocketDiameterMm.toFixed(0)} mm · Rec: ${recoveryMode}`,
+        padDesc: `Alt ${launchAltitudeM.toFixed(0)} m · T ${launchTempC.toFixed(0)} °C · Rail ${flightPathAngleDeg.toFixed(1)}° (Az ${Math.round(railAzimuth)}°) · Wind ${windSpeedMs.toFixed(1)} m/s`,
+        lang,
+        filename: `HERMES_Flight_MonteCarlo_${summary.numRuns}runs`,
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const flightGaussianRows = useMemo(() => {
+    if (!summary) return [];
+    const rows = [
+      { label: 'Apogeo AGL [m]', nominal: summary.nominalApogeeM, stats: summary.apogeeStats, decimals: 1, floorZero: true },
+      { label: 'T. Apogeo [s]', nominal: summary.nominalApogeeTimeS, stats: summary.apogeeTimeStats, decimals: 2, floorZero: true },
+      { label: 'Vel. Máx [m/s]', nominal: null as number | null, stats: summary.maxVelStats, decimals: 1, floorZero: true },
+      { label: 'Vel. Rampa [m/s]', nominal: null as number | null, stats: summary.railExitVelStats, decimals: 1, floorZero: true },
+      { label: 'Deriva |r| [m]', nominal: summary.nominalDownrangeM, stats: summary.landingDriftStats, decimals: 1, floorZero: true },
+    ];
+    if (summary.descentRateStats) {
+      rows.push({
+        label: 'Tasa Desc. [m/s]',
+        nominal: null,
+        stats: summary.descentRateStats,
+        decimals: 2,
+        floorZero: true,
+      });
+    }
+    return rows;
+  }, [summary]);
+
   return (
     <Card className="bg-card border-border rounded-lg overflow-hidden">
       <CardHeader className="py-2 px-3 bg-card-header text-card-header-foreground border-b border-border flex flex-row flex-wrap items-center justify-between gap-2">
@@ -1333,15 +1487,37 @@ export const MonteCarloPanel: React.FC<MonteCarloPanelProps> = ({
             <span>{t.mc_mc_reset_btn || 'Reset Refs'}</span>
           </Button>
           {summary && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleExportCsv}
-              className="h-7 text-[10px] px-2 gap-1 border-border text-foreground hover:border-primary/60 cursor-pointer"
-            >
-              <Download className="w-3 h-3" />
-              <span>{t.mc_mc_export_csv || 'Export CSV'}</span>
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleExportCsv}
+                className="h-7 text-[10px] px-2 gap-1 border-border text-foreground hover:border-primary/60 cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                <span>{t.mc_mc_export_csv || 'Export CSV'}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isExportingPdf}
+                onClick={handleExportPdf}
+                className="h-7 text-[10px] px-2.5 gap-1 border-primary/50 text-primary hover:bg-primary/10 cursor-pointer font-semibold"
+              >
+                <FileText className="w-3 h-3" />
+                <span>
+                  {isExportingPdf
+                    ? '...'
+                    : lang === 'es'
+                      ? 'Exportar PDF'
+                      : lang === 'fr'
+                        ? 'Exporter PDF'
+                        : lang === 'it'
+                          ? 'Esporta PDF'
+                          : 'Export PDF'}
+                </span>
+              </Button>
+            </>
           )}
           <Button
             size="sm"
@@ -1371,6 +1547,16 @@ export const MonteCarloPanel: React.FC<MonteCarloPanelProps> = ({
             </span>
             <span>Rec: {recoveryMode}</span>
           </div>
+          {onNavigateToMissionControl && !mcHasPendingChanges && (
+            <button
+              type="button"
+              onClick={onNavigateToMissionControl}
+              className="flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline cursor-pointer"
+            >
+              <span>{t.mission_control || 'Mission Control'}</span>
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          )}
           {mcHasPendingChanges && (
             <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -1803,6 +1989,9 @@ export const MonteCarloPanel: React.FC<MonteCarloPanelProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Gaussian & Quantile Probability Table */}
+            <MonteCarloGaussianTable rows={flightGaussianRows} lang={lang} />
 
             {/* Two Dual Plots: Left = Altitude vs Time Envelope | Right = Ground Plane XY Dispersion */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
